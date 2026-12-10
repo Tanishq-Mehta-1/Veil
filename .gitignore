@@ -2,3 +2,6 @@ Design.svg
 implementation-plan.md
 plan.md
 CryptographicLib.md
+/.env
+/.env.*
+!/.env.example
