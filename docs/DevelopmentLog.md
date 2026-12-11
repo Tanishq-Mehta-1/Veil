@@ -10,21 +10,25 @@
 - Configured Spring Boot to read the local database settings, and added JDBC, PostgreSQL, Flyway, Spring Security, and validation dependencies.
 - Added Flyway V1 tables for accounts, public vault key-derivation settings, and opaque encrypted records. Added a V2 migration for API sessions with token hash, account ID, creation time, and expiry time.
 - Added `POST /api/auth/register`. It validates the request, hashes the account password with BCrypt, and inserts the account through `JdbcTemplate`.
-- Added request rules that allow the health and registration routes while requiring authentication for other routes. CSRF checks are skipped for registration only.
+- Configured public health, registration, and login routes; other routes require authentication. CSRF checks are skipped for the registration and login endpoints.
 - Tidied the extension popup’s health-check script and confirmed it displayed `API Health: ok`.
 - Updated the VS Code Java setting to disable null analysis.
+- Confirmed Flyway V2 is applied by checking `flyway_schema_history` in PostgreSQL; versions 1 and 2 both succeeded.
+- Added `POST /api/auth/login` with password verification, a random 32-byte opaque bearer token, a five-minute expiry, and SHA-256 token-hash storage. The raw token is returned once.
+- Added a custom `OpaqueTokenIntrospector` that hashes presented tokens, checks the session and expiry, and creates an authenticated account principal.
+- Added Spring Security's OAuth2 resource-server dependency and wired the introspector into the security filter chain. Health, registration, and login are public; login and registration skip CSRF checks.
 
 ### Checks reported
 
 - PostgreSQL started and reported healthy on `127.0.0.1:15432`.
-- Flyway successfully applied one migration (V1).
+- Flyway history currently reports V1 and V2 as successful.
 - The registration endpoint returned a created response. A database query showed the synthetic account and a 60-character BCrypt hash beginning with `$2a$`; the raw password was not stored.
 - Registration initially returned 403 until the backend was restarted with the updated security configuration.
-- V2 was edited to use the `expires_at` column name. The user reported completing the restart step, but the V2 Flyway success message was not captured here; confirm V2 is applied before relying on the sessions table.
+- Login, bearer-token introspection, and protected-route behavior have not been exercised at runtime; no tests were run during this work session.
 
 ### Decisions and remaining work
 
 - The account password and vault passphrase are separate. The API stores an account-password hash; vault contents are intended to remain encrypted in the extension.
-- The selected future API session approach is a bearer token. Login, token validation, expiry enforcement, and logout/revocation have not been implemented yet.
-- Next: confirm Flyway applied V2, then implement `POST /api/auth/login` to verify the account password and issue a random bearer token while storing only its hash and expiry.
-- No commit was made today.
+- API sessions use opaque bearer tokens rather than JWTs. Sessions are stored by SHA-256 token hash with account and expiry data.
+- Login, token validation, and expiry checks are implemented. Logout/revocation is the next task.
+- No commit was made during this work session.
