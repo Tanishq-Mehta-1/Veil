@@ -31,4 +31,27 @@
 - The account password and vault passphrase are separate. The API stores an account-password hash; vault contents are intended to remain encrypted in the extension.
 - API sessions use opaque bearer tokens rather than JWTs. Sessions are stored by SHA-256 token hash with account and expiry data.
 - Login, token validation, and expiry checks are implemented. Logout/revocation is the next task.
-- No commit was made during this work session.
+
+## 2026-12-12
+
+### Completed today
+
+- Completed the opaque bearer-token flow: login creates a random token, stores its SHA-256 hash with account and expiry data, and returns the raw token once.
+- Updated PostgreSQL `TIMESTAMPTZ` handling to use `OffsetDateTime`; the session insert relies on the database default for `created_at`.
+- Added logout to delete the current token's session. Spring Security validates bearer tokens through the custom introspector before protected requests reach controllers.
+- Updated invalid and expired token handling to throw `BadOpaqueTokenException` so Spring Security treats these as invalid bearer tokens.
+- Added `docs/API-Curl-Examples.md` with per-endpoint curls and a one-paste synthetic smoke check.
+
+### Checks reported
+
+- API startup connected to PostgreSQL; Flyway validated V1 and V2 and reported the schema up to date.
+- Curl smoke flow: health `200`, registration `201`, login succeeded, logout `204`, and reuse of the logged-out token `401`.
+- Invalid-password login returned `401` with a generic credentials response.
+- `./mvnw test` compiled the application and test source, but the existing `DemoApplicationTests` failed during Spring test initialization because it could not discover the application's `@SpringBootConfiguration` from package `com.example.demo`. Deferred for now.
+- Curl checks created synthetic test accounts that remain in the local database.
+
+### Decisions and remaining work
+
+- Continue using opaque bearer tokens, not JWTs. Account passwords use Spring's delegating password encoder; session tokens are stored as SHA-256 hashes.
+- Authentication, token expiry enforcement, and logout/revocation are implemented and the smoke flow passed.
+- Next: add the first authenticated vault-record endpoint and enforce account ownership.

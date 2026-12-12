@@ -12,17 +12,16 @@ import jakarta.validation.constraints.Size;
 
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.Map;
 
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.server.resource.authentication.BearerTokenAuthentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -96,7 +95,7 @@ public class api {
     @PostMapping("/auth/login")
     public ResponseEntity<String> login(@Valid @RequestBody UserCredentialsLogin entity) {
 
-        final int token_time_ms = 1000 * 60 * 5;
+        final int TOKEN_EXPIRE_MIN = 5;
 
         // fetch password
         String hashed_password;
@@ -132,11 +131,10 @@ public class api {
             String tokenHash = HashUtil.sha256(token);
 
             jdbcClient.sql(
-                    "INSERT INTO sessions (token_hash, account_id, created_at, expires_at) VALUES (:token, :account_id, :created_at, :expires_at)")
+                    "INSERT INTO sessions (token_hash, account_id, expires_at) VALUES (:token, :account_id, :expires_at)")
                     .param("token", tokenHash)
                     .param("account_id", user_account)
-                    .param("created_at", Instant.now())
-                    .param("expires_at", Instant.now().plus(token_time_ms, ChronoUnit.MILLIS))
+                    .param("expires_at", OffsetDateTime.now(ZoneOffset.UTC).plusMinutes(TOKEN_EXPIRE_MIN))
                     .update();
 
             return ResponseEntity.status(HttpStatus.OK).body(token);
@@ -146,4 +144,20 @@ public class api {
 
     }
 
+    @PostMapping("/auth/logout")
+    public ResponseEntity<String> logout(BearerTokenAuthentication tokenAuthentication) {
+
+        String token = tokenAuthentication.getToken().getTokenValue();
+        
+        //check against session, terminate the same
+        String tokenHash = HashUtil.sha256(token);
+        
+        int numDeleted = jdbcClient.sql("DELETE FROM sessions WHERE token_hash = :tokenHash").param("tokenHash", tokenHash).update();
+        if (numDeleted != 1) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body("missing or invalid token");
+        }
+        
+        return ResponseEntity.noContent().build();
+    }
+    
 }

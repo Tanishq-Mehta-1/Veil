@@ -1,6 +1,6 @@
 package com.example.Face.API;
 
-import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -9,7 +9,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.core.DefaultOAuth2AuthenticatedPrincipal;
 import org.springframework.security.oauth2.core.OAuth2AuthenticatedPrincipal;
-import org.springframework.security.oauth2.server.resource.introspection.OAuth2IntrospectionException;
+import org.springframework.security.oauth2.server.resource.introspection.BadOpaqueTokenException;
 import org.springframework.security.oauth2.server.resource.introspection.OpaqueTokenIntrospector;
 import org.springframework.stereotype.Component;
 
@@ -22,7 +22,7 @@ public class TokenIntrospector implements OpaqueTokenIntrospector {
         this.jdbcClient = jdbcClient;
     }
 
-    public record SessionDetails(Long accountId, Instant createdAt, Instant expiresAt) {
+    public record SessionDetails(Long accountId, OffsetDateTime expiresAt) {
     }
 
     @Override
@@ -39,12 +39,12 @@ public class TokenIntrospector implements OpaqueTokenIntrospector {
                 .optional();
 
         if (sessionOpt.isEmpty()) {
-            throw new OAuth2IntrospectionException("Invalid token");
+            throw new BadOpaqueTokenException("Invalid token");
         }
 
         SessionDetails session = sessionOpt.get();
-        if (Instant.now().isAfter(session.expiresAt())) {
-            throw new OAuth2IntrospectionException("Token has expired");
+        if (OffsetDateTime.now().isAfter(session.expiresAt())) {
+            throw new BadOpaqueTokenException("Token has expired");
         }
         String accountIdStr = String.valueOf(session.accountId());
         return new DefaultOAuth2AuthenticatedPrincipal(
