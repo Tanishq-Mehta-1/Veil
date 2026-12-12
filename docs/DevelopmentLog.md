@@ -41,17 +41,49 @@
 - Added logout to delete the current token's session. Spring Security validates bearer tokens through the custom introspector before protected requests reach controllers.
 - Updated invalid and expired token handling to throw `BadOpaqueTokenException` so Spring Security treats these as invalid bearer tokens.
 - Added `docs/API-Curl-Examples.md` with per-endpoint curls and a one-paste synthetic smoke check.
+- Added authenticated `POST /api/records`, `GET /api/records`, `PUT /api/records/{recordId}`, and `DELETE /api/records/{recordId}` operations. Record creation accepts ciphertext, nonce, and format version; account ownership comes from the authenticated principal. List, update, and delete queries are scoped to that account.
+- Added update and delete row-count checks. A missing record or one owned by another account returns `404`; successful update and delete return `204`.
+- Excluded the record API paths from CSRF checks while keeping them behind bearer-token authentication.
+- Expanded the curl guide with record create/list/update/delete examples, a full CRUD smoke check, and a two-account ownership-isolation check. The examples use synthetic byte strings and do not send plaintext credentials.
+- Added extension npm metadata and a lockfile for `@noble/hashes`, `@noble/ciphers`, and esbuild. Added a build script, ignored `node_modules`, generated `popup.bundle.js`, and pointed `popup.html` at the bundle.
+- Recorded the initial client-side crypto format: Argon2id v19 with provisional `m=19,456 KiB`, `t=2`, `p=1`, a 16-byte salt, and a 32-byte key; UTF-8 JSON encrypted with XChaCha20-Poly1305 using a fresh 24-byte nonce. The AEAD output includes its 16-byte tag, and format version 1 identifies this envelope. These KDF settings still need browser performance evaluation before the format is frozen.
 
 ### Checks reported
 
 - API startup connected to PostgreSQL; Flyway validated V1 and V2 and reported the schema up to date.
 - Curl smoke flow: health `200`, registration `201`, login succeeded, logout `204`, and reuse of the logged-out token `401`.
 - Invalid-password login returned `401` with a generic credentials response.
+- The owner reported a successful records curl flow: create `201`, list `200`, update `204`, delete `204`, unauthenticated list `401`, logout `204`, and rejected reuse of the logged-out token `401`.
+- The owner reported a successful ownership-isolation flow: account B listed no records and received `404` when updating or deleting account A's record; account A's record remained unchanged and account A cleaned it up with `204`.
 - `./mvnw test` compiled the application and test source, but the existing `DemoApplicationTests` failed during Spring test initialization because it could not discover the application's `@SpringBootConfiguration` from package `com.example.demo`. Deferred for now.
 - Curl checks created synthetic test accounts that remain in the local database.
+- No automated tests were added or run for the records or extension-bundling changes. Extension crypto behavior has not yet been implemented or verified.
 
 ### Decisions and remaining work
 
 - Continue using opaque bearer tokens, not JWTs. Account passwords use Spring's delegating password encoder; session tokens are stored as SHA-256 hashes.
-- Authentication, token expiry enforcement, and logout/revocation are implemented and the smoke flow passed.
-- Next: add the first authenticated vault-record endpoint and enforce account ownership.
+- Keep account sign-in separate from the vault passphrase. The extension will use `@noble/hashes` for Argon2id and `@noble/ciphers` for XChaCha20-Poly1305; local bundling avoids a WebAssembly setup for these libraries.
+- Authentication, token expiry enforcement, logout/revocation, and account-scoped encrypted-record CRUD are implemented. The API stores and returns opaque ciphertext and does not receive plaintext vault fields.
+- The extension currently has npm dependencies and a local bundle path, but still needs the client-side key derivation/encryption flow, vault unlock/lock behavior, vault UI, and record sync integration.
+- Next: begin Milestone 4 by implementing and manually validating the extension's client-side cryptographic foundation with the chosen Noble libraries. Keep the derived key and decrypted records in memory only while unlocked.
+
+## 2026-12-13
+
+### Completed and reviewed
+
+- Migrated popup source from JavaScript to TypeScript, added strict browser/bundler TypeScript configuration and a `typecheck` npm script, and updated esbuild to consume `popup.ts`. The popup handles a missing health element and displays a string on health-request failure.
+- Implemented and reviewed `extension/vault-crypto.ts`: random 16-byte vault salts; asynchronous Argon2id v19 derivation with provisional `m=19456` KiB, `t=2`, `p=1`, and a 32-byte output; UTF-8 record encryption/decryption with XChaCha20-Poly1305 and fresh 24-byte nonces; standard Base64 conversion; and versioned API envelopes.
+- Envelope fields match the current Java request DTO: `ciphertextBase64`, `nonceBase64`, and `formatVersion`. Database column names use snake_case. Decryption rejects every version other than 1 and propagates decoding/authentication failures.
+- Added `docs/Extension-Manual-Checks.md` with reproducible synthetic browser checks and expected results. These are documented procedures, not executed verification.
+
+### Verification and limitations
+
+- Source and configuration were reviewed during this session. The owner indicated completion after instructions to typecheck/build, but no command output was captured; successful execution is not independently established.
+- No automated tests or browser crypto checks were run by the assistant. Browser round-trip behavior, failure handling, and KDF performance remain unverified.
+- The popup still only performs the API health check; the crypto module is not imported into the popup workflow. Vault UI, account-session integration, vault settings persistence/retrieval, unlock/lock/idle lock, encrypted sync, and autofill remain outstanding.
+- Argon2id parameters and format version 1 remain provisional pending browser performance evaluation. Application code must keep vault passphrases, keys, and plaintext out of persistent storage and API requests.
+
+### Resume point
+
+- Next owner task: add a temporary development-only “Benchmark KDF” popup button that generates a salt, derives a key using a synthetic passphrase, and displays elapsed milliseconds. Disable the button while running; do not display or log passphrases or keys. Review this integration before proceeding to browser crypto checks.
+- After browser validation and benchmarking, continue Milestone 4's vault lifecycle and extension flows. Robust automated testing remains deferred until requested.
