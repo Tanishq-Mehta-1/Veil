@@ -2,6 +2,8 @@ Design.svg
 implementation-plan.md
 plan.md
 CryptographicLib.md
+AGENTS.md
 /.env
 /.env.*
 !/.env.example
+node_modules
