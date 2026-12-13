@@ -8,6 +8,7 @@ import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
@@ -31,7 +32,6 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.RequestParam;
 
 @RestController
 @RequestMapping("/api")
@@ -80,8 +80,10 @@ public class api {
     }
 
     private record VaultSettings(
-            @Size(max = 32, message = "algorithm name must not exceed 32 characters") String kdfAlgorithm,
-            String kdfSaltBase64, Long kdfOpslimit, Long kdfMemlimitBytes) {
+            @Size(max = 32, message = "algorithm name must not exceed 32 characters") @NotBlank String kdfAlgorithm,
+            @NotBlank String kdfSaltBase64,
+            @NotNull Long kdfOpslimit,
+            @NotNull Long kdfMemlimitBytes) {
     }
 
     @PostMapping("/auth/register")
@@ -259,6 +261,7 @@ public class api {
 
     @GetMapping("vault-settings")
     public ResponseEntity<VaultSettings> getVaultSettings(BearerTokenAuthentication authentication) {
+
         Long account_id = (Long) authentication.getTokenAttributes().get("account_id");
 
         Optional<VaultSettings> fetched = jdbcClient
@@ -269,8 +272,47 @@ public class api {
 
         if (fetched.isEmpty())
             return ResponseEntity.notFound().build();
-        
+
         return ResponseEntity.ok(fetched.get());
+    }
+
+    @PostMapping("vault-settings")
+    public ResponseEntity<String> postVaultSettings(@Valid @RequestBody VaultSettings vault,
+            BearerTokenAuthentication authentication) {
+
+        // decode SaltBase64 to bytes
+        byte[] saltBytes;
+        try {
+            saltBytes = Base64.getDecoder().decode(vault.kdfSaltBase64());
+        } catch (IllegalArgumentException exception) {
+            return ResponseEntity.badRequest().body("invalid vault settings");
+        }
+
+        // initial provisional settings check
+        if (!vault.kdfAlgorithm().equals("argon2id-v19")
+                || saltBytes.length != 16
+                || vault.kdfOpslimit() != 2
+                || vault.kdfMemlimitBytes() != 19922944) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("invalid vault settings");
+        }
+
+        Long account_id = (Long) authentication.getTokenAttributes().get("account_id");
+
+        // insert settings
+        int updated = jdbcClient
+                .sql("INSERT INTO vault_settings(account_id, kdf_algorithm, kdf_salt_base64, kdf_opslimit, kdf_memlimit_bytes) VALUES (:account_id, :kdf_algorithm, :kdf_salt_base64, :kdf_opslimit, :kdf_memlimit_bytes) ON CONFLICT (account_id) DO NOTHING")
+                .param("account_id", account_id)
+                .param("kdf_algorithm", vault.kdfAlgorithm())
+                .param("kdf_salt_base64", vault.kdfSaltBase64())
+                .param("kdf_opslimit", vault.kdfOpslimit())
+                .param("kdf_memlimit_bytes", vault.kdfMemlimitBytes())
+                .update();
+
+        if (updated == 1)
+            return ResponseEntity.status(HttpStatus.CREATED)
+                    .body(String.format("vault settings created for %d\n", account_id));
+
+        return ResponseEntity.status(HttpStatus.CONFLICT).body("vault settings already exist");
     }
 
 }
