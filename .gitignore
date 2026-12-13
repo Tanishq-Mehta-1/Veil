@@ -7,3 +7,4 @@ AGENTS.md
 /.env.*
 !/.env.example
 node_modules
+/backend/Online Application Receipt.pdf

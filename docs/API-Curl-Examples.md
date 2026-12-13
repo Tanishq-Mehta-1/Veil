@@ -6,6 +6,8 @@ Start PostgreSQL and the API using [LocalSetup.md](LocalSetup.md). Run the shell
 
 ## One-paste smoke check
 
+For vault settings retrieval checks, see the final section of this guide. They are separate from the existing records smoke check.
+
 Paste this whole block into a terminal while the API is running. It creates a fresh synthetic account, logs in, creates, lists, updates, and deletes a record, then logs out and checks that the token is rejected. It does not print the raw token. The record bytes are dummy API-test values, not encryption output from the extension.
 
 ```sh
@@ -334,3 +336,24 @@ unset VEIL_TOKEN
 ```
 
 The record endpoints store and return the supplied ciphertext without decrypting it. The API does not accept plaintext credentials, URLs, or notes.
+
+## Vault settings retrieval
+
+The owner reported unauthenticated 401, authenticated 404 for a newly registered synthetic account, and logout 204. Successful settings retrieval and two-account isolation remain unverified. Start the API and use a synthetic account. The route accepts no account ID or vault passphrase.
+
+Without authentication, expect 401:
+
+```sh
+curl -i http://localhost:8080/api/vault-settings
+```
+
+Register a fresh synthetic account using the registration instructions in this guide, or use an existing synthetic account's matching login details. Capture a fresh bearer token in `VEIL_TOKEN` without printing it. If login fails or the variable is empty, stop and fix login before making authenticated requests. For an account with no `vault_settings` row, expect 404:
+
+```sh
+curl -i http://localhost:8080/api/vault-settings \
+  -H "Authorization: Bearer $VEIL_TOKEN"
+```
+
+Once settings creation is implemented, repeat that request for an account with settings: expect 200 and exactly its public `kdfAlgorithm`, `kdfSaltBase64`, `kdfOpslimit`, and `kdfMemlimitBytes`. Memory is reported in bytes. With a second account, expect only that account's settings, or 404 if it has none. Do not treat an expired token's 401 as evidence of missing settings. A database/mapping error must not be disguised as 404.
+
+After checking, log out using the existing logout example and unset `VEIL_TOKEN`. Never paste tokens into source files, screenshots, or shared output.

@@ -87,3 +87,28 @@
 
 - Next owner task: add a temporary development-only “Benchmark KDF” popup button that generates a salt, derives a key using a synthetic passphrase, and displays elapsed milliseconds. Disable the button while running; do not display or log passphrases or keys. Review this integration before proceeding to browser crypto checks.
 - After browser validation and benchmarking, continue Milestone 4's vault lifecycle and extension flows. Robust automated testing remains deferred until requested.
+
+### Follow-up: owner-requested KDF benchmark
+
+- At the owner's request, benchmarked the existing `deriveVaultKey` helper directly in an isolated headless Brave profile, using a temporary locally bundled copy and a synthetic passphrase. No application source was changed and no automated correctness tests were run.
+- Environment: Brave 150.1.92.143, Chromium 150.0.7871.182, Linux x64, AMD Ryzen 5 5600H, 12 logical CPUs. Used real `performance.now()` timing, with no virtual clock, for Argon2id v19, `m=19456` KiB, `t=2`, `p=1`, and `dkLen=32`.
+- Six sequential runs: 121.6 ms initially, then 88.1, 90.6, 104.4, 83.1, and 87.4 ms. Subsequent-run mean: 90.72 ms; median: 88.1 ms. Each derived key was overwritten after timing. The isolated profile was removed after browser shutdown; initial cleanup raced shutdown and was completed separately.
+- These measurements establish local headless Chromium KDF timing only. They do not establish popup responsiveness, measured total memory use, crypto round-trip correctness, or performance on other devices. Keep parameters provisional pending the owner's decision.
+- This supersedes the benchmark-button resume task above: a dedicated popup button is no longer necessary just to obtain a timing. Next: manually validate the crypto round trip and rejection behavior documented in `Extension-Manual-Checks.md`, when authorized, before integrating vault flows.
+
+### Follow-up: owner-reported browser crypto checks
+
+- The owner reported `true` for an encrypt/decrypt round trip using synthetic JSON containing Unicode, run through the temporary `crypto-check.js` module in the extension popup's console.
+- The owner reported errors for all three rejection cases: a key derived from a different passphrase, a modified ciphertext byte, and envelope format version 2. These are owner-reported observations; exact exception output was not captured. Other documented checks remain unreported.
+- The crypto foundation now has source review, local KDF timing, and the four reported browser behavior checks. This does not establish full vault integration or freeze the provisional format.
+- Next implementation task: authenticated, account-scoped retrieval of public vault settings from the existing `vault_settings` table, needed to reuse the same salt when unlocking. Settings creation will follow. The temporary `extension/crypto-check.js` bundle should be removed before committing, and the popup/DevTools closed to release development-only references.
+
+### Vault settings retrieval
+
+- Implemented and reviewed authenticated `GET /api/vault-settings`. The query obtains `account_id` from the bearer principal, reads only that account's public KDF settings, and returns a settings object or 404 when absent.
+- Response fields are `kdfAlgorithm`, `kdfSaltBase64`, `kdfOpslimit`, and `kdfMemlimitBytes`. Missing rows use `Optional.isEmpty()`; database failures are not converted to 404.
+- Corrected the CSRF matcher syntax so `/api/records/**` is a separate pattern. Vault settings remain authenticated through the existing fallback rule. A separate CSRF exclusion for the settings path remains; GET itself does not require one.
+- Added manual retrieval checks to `API-Curl-Examples.md`. Source review only: this endpoint has not been compiled or exercised by the assistant, and no runtime results have been reported yet. No automated tests were added or run.
+- Next: owner checks unauthenticated 401 and authenticated 404 for a synthetic account without settings. A 200 response and two-account settings isolation remain to be exercised once settings creation is available.
+- Follow-up verification reported by the owner: unauthenticated retrieval returned 401. After registering a fresh synthetic account and capturing a valid login token, retrieval returned 404 and logout returned 204. Earlier malformed-token responses followed failed login attempts with an example account; they were not authenticated retrieval checks.
+- Next implementation task: create public vault settings once per authenticated account without overwriting an existing salt. Successful retrieval and settings isolation remain pending that creation path.

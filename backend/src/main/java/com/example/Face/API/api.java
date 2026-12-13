@@ -18,6 +18,7 @@ import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.http.HttpStatus;
@@ -30,6 +31,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestParam;
 
 @RestController
 @RequestMapping("/api")
@@ -75,6 +77,11 @@ public class api {
 
     private record RecordDetails(
             Long recordId, String ciphertextBase64, String nonceBase64, Short formatVersion, OffsetDateTime createdAt) {
+    }
+
+    private record VaultSettings(
+            @Size(max = 32, message = "algorithm name must not exceed 32 characters") String kdfAlgorithm,
+            String kdfSaltBase64, Long kdfOpslimit, Long kdfMemlimitBytes) {
     }
 
     @PostMapping("/auth/register")
@@ -249,4 +256,21 @@ public class api {
 
         return ResponseEntity.noContent().build();
     }
+
+    @GetMapping("vault-settings")
+    public ResponseEntity<VaultSettings> getVaultSettings(BearerTokenAuthentication authentication) {
+        Long account_id = (Long) authentication.getTokenAttributes().get("account_id");
+
+        Optional<VaultSettings> fetched = jdbcClient
+                .sql("SELECT kdf_algorithm, kdf_salt_base64, kdf_opslimit, kdf_memlimit_bytes FROM vault_settings WHERE account_id = :account_id")
+                .param("account_id", account_id)
+                .query(VaultSettings.class)
+                .optional();
+
+        if (fetched.isEmpty())
+            return ResponseEntity.notFound().build();
+        
+        return ResponseEntity.ok(fetched.get());
+    }
+
 }

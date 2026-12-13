@@ -1,6 +1,6 @@
 # Extension manual checks
 
-Use synthetic data only. These procedures have not yet been executed or reported as passing. They do not require an API session or database changes. Do not run `npm test`; automated testing is deferred.
+Use synthetic data only. Four browser correctness checks have been reported by the owner, as recorded below; other procedures remain unreported. A separate headless KDF timing run is also recorded below. These procedures do not require an API session or database changes. Do not run `npm test`; automated testing is deferred.
 
 ## Preparation
 
@@ -62,5 +62,22 @@ performance.now() - started;
 Do not freeze the provisional KDF parameters solely because derivation completes. Discuss the observed timing and browser behavior with the owner first.
 
 ## Cleanup and reporting
+
+### Owner-reported browser correctness results (2026-12-13)
+
+Using the temporary ESM bundle in the extension popup's console, the owner reported:
+
+- Unicode JSON round trip: equality returned `true`.
+- Key derived from a different passphrase: error thrown.
+- Ciphertext with one byte modified: error thrown.
+- Envelope with `formatVersion: 2`: error thrown.
+
+Exact exception text and the browser version for this manual run were not captured. Other table entries above are documented procedures, not reported passes.
+
+### Recorded KDF timing (2026-12-13)
+
+The owner requested the assistant perform the benchmark. The existing helper was bundled temporarily and executed six times in isolated headless Brave 150.1.92.143 / Chromium 150.0.7871.182 on Linux x64, AMD Ryzen 5 5600H (12 logical CPUs). Real `performance.now()` timing was used; virtual time was not enabled. Each run used the same generated salt and synthetic passphrase, and the resulting key was overwritten afterward.
+
+Initial run: **121.6 ms**. Subsequent runs: **88.1, 90.6, 104.4, 83.1, 87.4 ms** (mean **90.72 ms**, median **88.1 ms**). Settings: Argon2id v19, `m=19456` KiB, `t=2`, `p=1`, 32-byte output. Popup responsiveness and total memory use were not measured. No correctness checks were executed as part of that timing run, and no benchmark button was added to the application. These results do not freeze the format or KDF parameters.
 
 Delete the generated `extension/crypto-check.js`, reload the extension, and close its popup and DevTools. Record which checks were actually run, their observed results, and benchmark measurements in `DevelopmentLog.md`. Never mark a documented procedure as passed without executing it.
