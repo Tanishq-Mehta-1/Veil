@@ -11,7 +11,32 @@
     <h1>Veil [Experimental]</h1>
     <p>Synthetic credentials only</p>
 
-    <p>API Health : <span class="health"></span> </p>
+    <form class="login">
+        <h2>Account sign-in</h2>
+        <label for="account-email">Email:</label>
+        <input id="account-email" type="email" name="email" autocomplete="username" required>
+        <label for="account-password">Account password:</label>
+        <input id="account-password" type="password" name="password" autocomplete="current-password" required>
+        <button type="submit">Sign in</button>
+    </form>
+
+    <p class="login-status" role="status" aria-live="polite"></p>
+
+    <section aria-labelledby="vault-heading">
+        <h2 id="vault-heading">Vault</h2>
+        <p class="vault-status" role="status" aria-live="polite"></p>
+
+        <form class="create-vault" hidden>
+            <h3>Create your vault</h3>
+            <p>
+                This separate passphrase stays in the extension and is never sent to the API.
+                There is no recovery if you forget it; use synthetic data only.
+            </p>
+            <label for="vault-passphrase">Vault passphrase:</label>
+            <input id="vault-passphrase" type="password" name="vaultPassphrase" autocomplete="new-password" required>
+            <button type="submit">Create vault</button>
+        </form>
+    </section>
 
     <script src="./popup.bundle.js"></script>
 </body>

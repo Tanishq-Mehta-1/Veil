@@ -1,12 +1,30 @@
 # Extension manual checks
 
-Use synthetic data only. Four browser correctness checks have been reported by the owner, as recorded below; other procedures remain unreported. A separate headless KDF timing run is also recorded below. These procedures do not require an API session or database changes. Do not run `npm test`; automated testing is deferred.
+Use synthetic data only. Four browser correctness checks have been reported by the owner, as recorded below; other procedures remain unreported. A separate headless KDF timing run is also recorded below. The vault-creation procedure requires the local API and database. Do not run `npm test`; automated testing is deferred.
 
 ## Preparation
 
 From `extension/`, run `npm run typecheck` and `npm run build`. Expected: both exit successfully. This establishes compilation only, not crypto correctness.
 
-The current popup does not expose the crypto helpers. For a temporary manual browser check, generate a separate local ESM bundle from `extension/`:
+## Popup vault creation flow
+
+These are manual procedures; the assistant has not run the browser flow. Use an account and vault passphrase created only for this prototype. The account must not already have vault settings.
+
+1. Start the local API and database, build the extension, and load or reload the unpacked `extension/` directory in Chromium.
+2. Open the Veil popup and sign in with the synthetic account. The settings request should return `404`, the popup should say that no vault exists, and the separate vault-passphrase form should appear.
+3. Enter a synthetic vault passphrase and choose **Create vault**. Expected: the popup reports creation, clears the passphrase field, and hides the creation form. The API should return `201`.
+4. In the extension popup's Network panel, inspect the `POST /api/vault-settings` request body. It should contain only `kdfAlgorithm`, `kdfSaltBase64`, `kdfOpslimit`, and `kdfMemlimitBytes`; it must not contain the passphrase or derived key.
+5. Close and reopen the popup, sign in again, and confirm settings retrieval returns `200` and the popup reports that settings exist. The current popup does not yet unlock an existing vault.
+
+Relevant failure behavior: a duplicate settings response (`409`) should discard the newly derived key and reload the account's existing settings. An API/network failure should show an error and clear the passphrase field. These failure paths are documented expectations, not reported browser results.
+
+### Owner-reported result (2026-12-14)
+
+The owner reported that the popup flow works after being asked to verify creation and subsequent settings retrieval. Exact HTTP response and request-body captures were not included in the report.
+
+## Isolated crypto helper checks
+
+The popup bundle keeps the crypto helpers internal. For isolated crypto checks in the popup console, generate a separate local ESM bundle from `extension/`:
 
 ```bash
 npx --no-install esbuild vault-crypto.ts --bundle --format=esm --outfile=crypto-check.js

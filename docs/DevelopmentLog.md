@@ -122,3 +122,28 @@
 - Next: manually verify unauthenticated POST returns 401, valid creation returns 201, repeat returns 409 without changing the salt, and malformed Base64/wrong parameters return 400. Then verify GET returns the same settings. Continue with extension vault creation/unlock integration afterward.
 - Follow-up: the owner ran the full one-paste API smoke check and provided its output. Reported results: health 200, registration 201, login succeeded, unauthenticated settings GET 401, settings POST 201, duplicate POST 409, malformed Base64 POST 400, settings GET 200 with the original salt and configured values intact, record CRUD succeeded (201/200/204/204), unauthenticated record list 401, logout 204, and revoked-token reuse 401. The raw bearer token was captured in a shell variable and was not printed. This was a manual runtime check using synthetic data, not an automated test.
 - Next: connect extension vault creation to generate and submit a random salt, then retain the authenticated session and load these public settings during unlock. The API remains manually checked for the documented flow.
+
+## 2026-12-14
+
+### Completed and reviewed
+
+- Connected popup sign-in to authenticated `GET /api/vault-settings`. The bearer token remains in popup memory; the UI distinguishes missing settings, existing settings, expired sessions, and request failures.
+- Added a separate first-vault passphrase form that appears when settings are absent. The extension generates a random 16-byte salt and derives the vault key locally with the existing Argon2id helper.
+- Added authenticated `POST /api/vault-settings` with the supported Argon2id-v19 parameters and Base64 salt. The request contains only public KDF settings; it does not send the passphrase or derived key.
+- On `201`, the derived key is retained in memory for the popup lifetime and the passphrase field is cleared. On failure or a `409` conflict, the newly derived key is overwritten; a conflict triggers a reload of the existing settings.
+- Refined popup form labels, status messages, and loading/error handling. Regenerated the bundled popup JavaScript.
+- Added the first-vault browser procedure and expected request/failure behavior to `docs/Extension-Manual-Checks.md`.
+
+### Verification and limitations
+
+- `npm run typecheck` and `npm run build` completed successfully.
+- No automated tests were added or run. The assistant did not run the browser vault-creation flow. The owner reports that the documented flow works; exact HTTP/network output was not provided. Earlier, the owner also confirmed extension login and the missing-settings `404` handling.
+- Existing-vault unlock, encrypted record creation/sync, lock behavior, and the remainder of the demo flow are not implemented. The KDF parameters remain provisional.
+
+### Design decision
+
+- For wrong-passphrase detection, the owner chose an encrypted verification value stored with the vault settings. The API should store and return only its opaque ciphertext, nonce, and version; the passphrase and derived key remain in the extension.
+
+### Resume point
+
+- Next: extend the vault-settings schema and API to store and return the encrypted verification envelope, then update the synthetic curl examples and one-paste flow. After review, connect extension vault creation and existing-vault unlock to encrypt/check the verifier. Keep the derived key in memory only.
