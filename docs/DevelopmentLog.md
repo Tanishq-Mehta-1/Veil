@@ -186,3 +186,29 @@
 - `npm run typecheck`, `npm run build`, and backend `./mvnw -q -DskipTests compile` completed successfully. The first backend compile attempt was blocked by the sandbox's Maven-cache lock; a compile with cache access succeeded. Browser runtime checks and automated tests for these new flows were not run. The demo page and extension interactions still need the documented manual review.
 - Next: manually exercise the synthetic browser flow in `docs/Extension-Manual-Checks.md`, report observed results, and correct any runtime issues before treating Milestone 4 acceptance as verified.
 - Follow-up: after being asked to try a wrong vault passphrase followed by the correct one in Chromium, the owner reported that the unlock flow works. Detailed UI or network captures were not provided. Record CRUD, demo autofill/capture, and lock/idle behavior remain unreported.
+
+### Milestone 5 automated test foundation
+
+- Added backend API checks for health, registration validation and hashed password storage, login and generic failure behavior, hashed bearer-session creation/revocation, token introspection and expiry, vault-settings validation and account scoping, record validation, opaque ciphertext binding, CRUD status paths, and record ownership isolation. Added filter-chain checks for public and protected routes.
+- Added extension checks for salt/KDF/envelope behavior, tamper and wrong-key rejection, verifier unlock, exact-origin matching, save/delete confirmation, key and plaintext clearing on lock, idle-lock scheduling, and controlled demo-form read/fill without submission. The popup uses the tested helpers for those existing decisions.
+- Replaced the old `@SpringBootTest` context-load placeholder, which was in a package where it could not locate `@SpringBootConfiguration`, with API endpoint tests that do not require a live database.
+- `npm run typecheck`, `npm run build`, and `npm run build:test` completed. Maven `-DskipTests test-compile` could not resolve the parent because the sandbox could not open the local Maven cache lock; a direct `javac` compile of the backend test sources against the existing application classes and cached dependency JARs completed. The test suites had not yet been executed at this point.
+- Coverage is unit/controller level with mocked JDBC and extension helper tests; PostgreSQL-backed integration, browser-extension end-to-end, and CI workflow coverage remain outstanding.
+- Both test suites have since been reported passing by the owner; no command output or case counts were supplied, so these remain owner-reported results. PostgreSQL-backed integration, browser-extension end-to-end, and CI workflow coverage remain outstanding.
+
+### Backend test run follow-up
+
+- The owner ran `./mvnw test`: test compilation succeeded and 44 test cases started; 16 errored with `UnfinishedStubbingException` from the shared JDBC test fixture, while the security-boundary tests passed. No assertion failures were reported.
+- Corrected the fixture to resolve its `JdbcClient.StatementSpec` mock before beginning `doReturn(...).when(...)` stubbing. The owner subsequently reported that `./mvnw test` succeeded; no detailed output or test count was supplied, so this is owner-reported runtime verification.
+- The owner also reported that `cd extension && npm test` succeeded, without detailed output or a case count. Both test-suite results are owner-reported; neither suite was rerun by the assistant.
+- Next implementation task: settle and implement the extension API-session lifecycle. Decide whether the bearer token should survive popup closes, add explicit sign-out/revocation, and keep API-session expiry separate from local vault lock. Keep the vault key, passphrase, and decrypted records memory-only.
+
+## 2026-12-16 — Milestone 5 handoff work
+
+- Added a GitHub Actions workflow that builds and checks the backend with Maven, runs a live synthetic API/PostgreSQL isolation script, and checks the extension with npm, TypeScript, the existing helper suite, and a generated-bundle consistency check. The workflow has not run, so no CI result is claimed.
+- Updated local setup with the actual popup sign-in flow and a reproducible synthetic browser demo check covering vault creation, wrong and correct unlock, save cancellation and confirmation, exact-origin fill without submission, capture-to-editor, and lock. The browser check has not been reported as run.
+- Added `docs/Milestone5-Handoff.md` with the architecture and trust boundary, local setup and CI scope, threat assumptions, exposed metadata, limitations, no-recovery behavior, and real-credential security gate. This is documentation of the current prototype, not a security review.
+- Added `backend/src/test/api_integration_check.py` for live PostgreSQL-backed registration, login, settings, ciphertext record round trips, account isolation, and logout. It uses only synthetic values and does not print tokens. No application code or existing tests were changed.
+- The assistant ran `./mvnw --batch-mode verify`: 44 backend tests passed and the jar built. `npm run typecheck`, `npm test` (three test files), and `npm run build` passed. The new live API check passed against a separate temporary PostgreSQL 18 container and packaged API with explicit synthetic settings; the repository `.env` was not imported. The first Maven attempt was blocked by the sandbox cache lock, and the first API startup by sandbox loopback restrictions; retries with the needed local access succeeded.
+- The API was stopped and the temporary database container removed after the live check. The assistant's browser access host was unavailable, so the actual popup and demo page were not exercised in this pass.
+- Remaining acceptance evidence: the controlled-page browser flow and an observed CI run. Next: run the synthetic browser procedure in `docs/LocalSetup.md` and report the observed fill, capture, confirmation, and lock results.

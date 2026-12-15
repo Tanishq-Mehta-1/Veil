@@ -1,8 +1,12 @@
 import {
     base64ToBytes, bytesToBase64, decryptRecordEnvelope, deriveVaultKey,
-    encryptRecordEnvelope, generateVaultSalt,
+    encryptRecordEnvelope, encryptVerifierEnvelope, generateVaultSalt, unlockVaultKey,
     type EncryptedRecordEnvelope,
 } from "./vault-crypto";
+import { fillDemoForm, probeDemoForm, readDemoForm } from "./demo-form";
+import {
+    clearVaultMemory, entryMatchesOrigin, entryOrigin, resetIdleLockTimer, runAfterConfirmation,
+} from "./vault-workflow";
 
 declare const chrome: {
     tabs: { query(options: { active: boolean; currentWindow: boolean }): Promise<Array<{ id?: number; url?: string }>> };
@@ -17,7 +21,6 @@ declare const chrome: {
 
 const API_BASE_URL = "http://localhost:8080/api";
 const DEMO_URL = "http://localhost:8080/demo-login.html";
-const VERIFIER_TEXT = "this is a verifier message";
 const IDLE_MS = 2 * 60 * 1000;
 const KDF_PARAMETERS = {
     kdfAlgorithm: "argon2id-v19",
@@ -88,25 +91,29 @@ function isVaultEntry(value: unknown): value is VaultEntry {
         && typeof entry.notes === "string";
 }
 
-function entryOrigin(url: string): string {
-    const parsed = new URL(url);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-        throw new Error("Use an HTTP or HTTPS URL.");
-    }
-    return parsed.origin;
-}
-
 function resetIdleTimer(): void {
-    if (idleTimer) clearTimeout(idleTimer);
-    if (vaultKey) idleTimer = setTimeout(() => lockVault("Vault locked after two minutes of inactivity."), IDLE_MS);
+    idleTimer = resetIdleLockTimer(
+        idleTimer,
+        Boolean(vaultKey),
+        IDLE_MS,
+        (callback, delay) => setTimeout(callback, delay),
+        timer => clearTimeout(timer),
+        () => lockVault("Vault locked after two minutes of inactivity."),
+    );
 }
 
 function clearVaultKey(): void {
-    if (idleTimer) clearTimeout(idleTimer);
-    idleTimer = null;
-    vaultKey?.fill(0);
-    vaultKey = null;
-    openRecords = [];
+    idleTimer = resetIdleLockTimer(
+        idleTimer,
+        false,
+        IDLE_MS,
+        (callback, delay) => setTimeout(callback, delay),
+        timer => clearTimeout(timer),
+        () => lockVault("Vault locked after two minutes of inactivity."),
+    );
+    const cleared = clearVaultMemory(vaultKey, openRecords);
+    vaultKey = cleared.key;
+    openRecords = cleared.entries;
     activeDemoTabId = null;
     clearEditor();
     renderRecords();
@@ -182,7 +189,7 @@ function renderMatches(): void {
     const select = element<HTMLSelectElement>(".matching-record");
     select.replaceChildren();
     const matches = activeDemoTabId === null ? [] : openRecords.filter(
-        record => entryOrigin(record.entry.url) === new URL(DEMO_URL).origin
+        record => entryMatchesOrigin(record.entry.url, DEMO_URL)
     );
     for (const record of matches) {
         const option = document.createElement("option");
@@ -249,7 +256,7 @@ async function createVault(event: SubmitEvent): Promise<void> {
         status(".vault-status", "Deriving vault key…");
         const salt = generateVaultSalt();
         derived = await deriveVaultKey(input.value, salt);
-        const verifier = encryptRecordEnvelope(derived, VERIFIER_TEXT);
+        const verifier = encryptVerifierEnvelope(derived);
         const settings: VaultSettings = {
             ...KDF_PARAMETERS,
             kdfSaltBase64: bytesToBase64(salt),
@@ -293,13 +300,11 @@ async function unlockVault(event: SubmitEvent): Promise<void> {
     let derived: Uint8Array | null = null;
     try {
         status(".vault-status", "Checking vault passphrase…");
-        derived = await deriveVaultKey(input.value, base64ToBytes(vaultSettings.kdfSaltBase64));
-        const plaintext = decryptRecordEnvelope(derived, {
+        derived = await unlockVaultKey(input.value, base64ToBytes(vaultSettings.kdfSaltBase64), {
             ciphertextBase64: vaultSettings.verifierCiphertextBase64,
             nonceBase64: vaultSettings.verifierNonceBase64,
             formatVersion: vaultSettings.verifierFormatVersion,
         });
-        if (plaintext !== VERIFIER_TEXT) throw new Error("Verifier mismatch.");
         vaultKey = derived;
         derived = null;
         renderVaultState();
@@ -380,64 +385,45 @@ async function saveRecord(event: SubmitEvent): Promise<void> {
     try { entryOrigin(entry.url); }
     catch { status(".entry-status", "Enter a valid HTTP or HTTPS URL."); return; }
     const updating = editingId !== null;
-    if (!window.confirm((updating ? "Update" : "Save") + " this synthetic entry?")) return;
     const button = element<HTMLButtonElement>(".entry-form button[type=submit]");
-    button.disabled = true;
     try {
-        const envelope = encryptRecordEnvelope(vaultKey, JSON.stringify(entry));
-        const response = await apiRequest(updating ? "/records/" + editingId : "/records", {
-            method: updating ? "PUT" : "POST", body: JSON.stringify(envelope),
-        });
-        if (response.status !== (updating ? 204 : 201)) {
-            throw new Error("Could not save entry (HTTP " + response.status + ").");
-        }
-        clearEditor();
-        await loadRecords();
-        status(".entry-status", updating ? "Entry updated." : "Entry saved.");
+        await runAfterConfirmation(
+            (updating ? "Update" : "Save") + " this synthetic entry?",
+            message => window.confirm(message),
+            async () => {
+                button.disabled = true;
+                try {
+                    const envelope = encryptRecordEnvelope(vaultKey!, JSON.stringify(entry));
+                    const response = await apiRequest(updating ? "/records/" + editingId : "/records", {
+                        method: updating ? "PUT" : "POST", body: JSON.stringify(envelope),
+                    });
+                    if (response.status !== (updating ? 204 : 201)) {
+                        throw new Error("Could not save entry (HTTP " + response.status + ").");
+                    }
+                    clearEditor();
+                    await loadRecords();
+                    status(".entry-status", updating ? "Entry updated." : "Entry saved.");
+                } finally { button.disabled = false; }
+            },
+        );
     } catch (error) {
         status(".entry-status", error instanceof Error ? error.message : "Could not save entry.");
-    } finally { button.disabled = false; }
-}
-
-async function deleteRecord(id: number): Promise<void> {
-    if (!vaultKey || !window.confirm("Delete this synthetic entry?")) return;
-    try {
-        const response = await apiRequest("/records/" + id, { method: "DELETE" });
-        if (response.status !== 204) throw new Error("Could not delete entry.");
-        if (editingId === id) clearEditor();
-        await loadRecords();
-        status(".entry-status", "Entry deleted.");
-    } catch (error) {
-        status(".entry-status", error instanceof Error ? error.message : "Could not delete entry.");
     }
 }
 
-function probeDemoForm(): boolean {
-    if (location.origin !== "http://localhost:8080" || location.pathname !== "/demo-login.html") return false;
-    const form = document.querySelector("#veil-demo-form");
-    return Boolean(form?.querySelector<HTMLInputElement>('[name="username"]')
-        && form?.querySelector<HTMLInputElement>('[name="password"]'));
-}
-
-function readDemoForm(): unknown {
-    if (location.origin !== "http://localhost:8080" || location.pathname !== "/demo-login.html") return null;
-    const form = document.querySelector("#veil-demo-form");
-    const username = form?.querySelector<HTMLInputElement>('[name="username"]');
-    const password = form?.querySelector<HTMLInputElement>('[name="password"]');
-    return username && password ? { url: location.origin, username: username.value, password: password.value } : null;
-}
-
-function fillDemoForm(usernameValue: string, passwordValue: string): boolean {
-    if (location.origin !== "http://localhost:8080" || location.pathname !== "/demo-login.html") return false;
-    const form = document.querySelector("#veil-demo-form");
-    const username = form?.querySelector<HTMLInputElement>('[name="username"]');
-    const password = form?.querySelector<HTMLInputElement>('[name="password"]');
-    if (!username || !password) return false;
-    username.value = usernameValue;
-    password.value = passwordValue;
-    username.dispatchEvent(new Event("input", { bubbles: true }));
-    password.dispatchEvent(new Event("input", { bubbles: true }));
-    return true;
+async function deleteRecord(id: number): Promise<void> {
+    if (!vaultKey) return;
+    try {
+        await runAfterConfirmation("Delete this synthetic entry?", message => window.confirm(message), async () => {
+            const response = await apiRequest("/records/" + id, { method: "DELETE" });
+            if (response.status !== 204) throw new Error("Could not delete entry.");
+            if (editingId === id) clearEditor();
+            await loadRecords();
+            status(".entry-status", "Entry deleted.");
+        });
+    } catch (error) {
+        status(".entry-status", error instanceof Error ? error.message : "Could not delete entry.");
+    }
 }
 
 async function demoTabId(): Promise<number | null> {
@@ -489,7 +475,7 @@ async function fillSelectedDemo(): Promise<void> {
     try {
         const tabId = await demoTabId();
         if (!vaultKey) return;
-        if (!record || tabId === null || entryOrigin(record.entry.url) !== new URL(DEMO_URL).origin) {
+        if (!record || tabId === null || !entryMatchesOrigin(record.entry.url, DEMO_URL)) {
             status(".demo-status", "No exact-origin entry is available.");
             return;
         }

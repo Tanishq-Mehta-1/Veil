@@ -2,6 +2,8 @@ import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
 import { argon2idAsync, ArgonOpts } from '@noble/hashes/argon2.js'
 import { randomBytes } from '@noble/hashes/utils.js';
 
+const VERIFIER_TEXT = "this is a verifier message";
+
 async function deriveVaultKey(passphrase: string, salt: Uint8Array): Promise<Uint8Array> {
 
     if (salt.length != 16) {
@@ -83,6 +85,27 @@ function decryptRecordEnvelope(key: Uint8Array, envelope: EncryptedRecordEnvelop
     return decryptRecord(key, base64ToBytes(envelope.nonceBase64), base64ToBytes(envelope.ciphertextBase64)) 
 }
 
+function encryptVerifierEnvelope(key: Uint8Array): EncryptedRecordEnvelope & {formatVersion: 1} {
+    return encryptRecordEnvelope(key, VERIFIER_TEXT);
+}
+
+async function unlockVaultKey(
+    passphrase: string,
+    salt: Uint8Array,
+    verifier: EncryptedRecordEnvelope,
+): Promise<Uint8Array> {
+    const key = await deriveVaultKey(passphrase, salt);
+    try {
+        if (decryptRecordEnvelope(key, verifier) !== VERIFIER_TEXT) {
+            throw new Error("Verifier mismatch.");
+        }
+        return key;
+    } catch (error) {
+        key.fill(0);
+        throw error;
+    }
+}
+
 
 type EncryptedRecordEnvelope = {
     ciphertextBase64: string,
@@ -91,5 +114,9 @@ type EncryptedRecordEnvelope = {
 }
 
 
-export { generateVaultSalt, deriveVaultKey, encryptRecord, decryptRecord, base64ToBytes, bytesToBase64, encryptRecordEnvelope, decryptRecordEnvelope }
+export {
+    generateVaultSalt, deriveVaultKey, encryptRecord, decryptRecord,
+    base64ToBytes, bytesToBase64, encryptRecordEnvelope, decryptRecordEnvelope,
+    encryptVerifierEnvelope, unlockVaultKey,
+}
 export type {EncryptedRecordEnvelope}

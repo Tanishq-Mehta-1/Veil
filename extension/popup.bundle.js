@@ -2034,12 +2034,90 @@
     }
     return decryptRecord(key, base64ToBytes(envelope.nonceBase64), base64ToBytes(envelope.ciphertextBase64));
   }
+  function encryptVerifierEnvelope(key) {
+    return encryptRecordEnvelope(key, VERIFIER_TEXT);
+  }
+  async function unlockVaultKey(passphrase, salt, verifier) {
+    const key = await deriveVaultKey(passphrase, salt);
+    try {
+      if (decryptRecordEnvelope(key, verifier) !== VERIFIER_TEXT) {
+        throw new Error("Verifier mismatch.");
+      }
+      return key;
+    } catch (error) {
+      key.fill(0);
+      throw error;
+    }
+  }
+  var VERIFIER_TEXT;
   var init_vault_crypto = __esm({
     "vault-crypto.ts"() {
       "use strict";
       init_chacha();
       init_argon2();
       init_utils2();
+      VERIFIER_TEXT = "this is a verifier message";
+    }
+  });
+
+  // demo-form.ts
+  function probeDemoForm() {
+    if (location.origin !== "http://localhost:8080" || location.pathname !== "/demo-login.html") return false;
+    const form = document.querySelector("#veil-demo-form");
+    return Boolean(form?.querySelector('[name="username"]') && form?.querySelector('[name="password"]'));
+  }
+  function readDemoForm() {
+    if (location.origin !== "http://localhost:8080" || location.pathname !== "/demo-login.html") return null;
+    const form = document.querySelector("#veil-demo-form");
+    const username = form?.querySelector('[name="username"]');
+    const password = form?.querySelector('[name="password"]');
+    return username && password ? { url: location.origin, username: username.value, password: password.value } : null;
+  }
+  function fillDemoForm(usernameValue, passwordValue) {
+    if (location.origin !== "http://localhost:8080" || location.pathname !== "/demo-login.html") return false;
+    const form = document.querySelector("#veil-demo-form");
+    const username = form?.querySelector('[name="username"]');
+    const password = form?.querySelector('[name="password"]');
+    if (!username || !password) return false;
+    username.value = usernameValue;
+    password.value = passwordValue;
+    username.dispatchEvent(new Event("input", { bubbles: true }));
+    password.dispatchEvent(new Event("input", { bubbles: true }));
+    return true;
+  }
+  var init_demo_form = __esm({
+    "demo-form.ts"() {
+      "use strict";
+    }
+  });
+
+  // vault-workflow.ts
+  function entryOrigin(url) {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new Error("Use an HTTP or HTTPS URL.");
+    }
+    return parsed.origin;
+  }
+  function entryMatchesOrigin(entryUrl, pageUrl) {
+    return entryOrigin(entryUrl) === new URL(pageUrl).origin;
+  }
+  function clearVaultMemory(key, entries) {
+    key?.fill(0);
+    return { key: null, entries: [] };
+  }
+  function resetIdleLockTimer(currentTimer, unlocked, delayMs, schedule, cancel, onIdle) {
+    if (currentTimer !== null) cancel(currentTimer);
+    return unlocked ? schedule(onIdle, delayMs) : null;
+  }
+  async function runAfterConfirmation(message, confirm, action) {
+    if (!confirm(message)) return false;
+    await action();
+    return true;
+  }
+  var init_vault_workflow = __esm({
+    "vault-workflow.ts"() {
+      "use strict";
     }
   });
 
@@ -2047,9 +2125,10 @@
   var require_popup = __commonJS({
     "popup.ts"() {
       init_vault_crypto();
+      init_demo_form();
+      init_vault_workflow();
       var API_BASE_URL = "http://localhost:8080/api";
       var DEMO_URL = "http://localhost:8080/demo-login.html";
-      var VERIFIER_TEXT = "this is a verifier message";
       var IDLE_MS = 2 * 60 * 1e3;
       var KDF_PARAMETERS = {
         kdfAlgorithm: "argon2id-v19",
@@ -2090,23 +2169,28 @@
         const entry = value;
         return typeof entry.url === "string" && typeof entry.username === "string" && typeof entry.password === "string" && typeof entry.notes === "string";
       }
-      function entryOrigin(url) {
-        const parsed = new URL(url);
-        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-          throw new Error("Use an HTTP or HTTPS URL.");
-        }
-        return parsed.origin;
-      }
       function resetIdleTimer() {
-        if (idleTimer) clearTimeout(idleTimer);
-        if (vaultKey) idleTimer = setTimeout(() => lockVault("Vault locked after two minutes of inactivity."), IDLE_MS);
+        idleTimer = resetIdleLockTimer(
+          idleTimer,
+          Boolean(vaultKey),
+          IDLE_MS,
+          (callback, delay) => setTimeout(callback, delay),
+          (timer) => clearTimeout(timer),
+          () => lockVault("Vault locked after two minutes of inactivity.")
+        );
       }
       function clearVaultKey() {
-        if (idleTimer) clearTimeout(idleTimer);
-        idleTimer = null;
-        vaultKey?.fill(0);
-        vaultKey = null;
-        openRecords = [];
+        idleTimer = resetIdleLockTimer(
+          idleTimer,
+          false,
+          IDLE_MS,
+          (callback, delay) => setTimeout(callback, delay),
+          (timer) => clearTimeout(timer),
+          () => lockVault("Vault locked after two minutes of inactivity.")
+        );
+        const cleared = clearVaultMemory(vaultKey, openRecords);
+        vaultKey = cleared.key;
+        openRecords = cleared.entries;
         activeDemoTabId = null;
         clearEditor();
         renderRecords();
@@ -2177,7 +2261,7 @@
         const select = element(".matching-record");
         select.replaceChildren();
         const matches = activeDemoTabId === null ? [] : openRecords.filter(
-          (record) => entryOrigin(record.entry.url) === new URL(DEMO_URL).origin
+          (record) => entryMatchesOrigin(record.entry.url, DEMO_URL)
         );
         for (const record of matches) {
           const option = document.createElement("option");
@@ -2239,7 +2323,7 @@
           status(".vault-status", "Deriving vault key\u2026");
           const salt = generateVaultSalt();
           derived = await deriveVaultKey(input.value, salt);
-          const verifier = encryptRecordEnvelope(derived, VERIFIER_TEXT);
+          const verifier = encryptVerifierEnvelope(derived);
           const settings = {
             ...KDF_PARAMETERS,
             kdfSaltBase64: bytesToBase64(salt),
@@ -2285,13 +2369,11 @@
         let derived = null;
         try {
           status(".vault-status", "Checking vault passphrase\u2026");
-          derived = await deriveVaultKey(input.value, base64ToBytes(vaultSettings.kdfSaltBase64));
-          const plaintext = decryptRecordEnvelope(derived, {
+          derived = await unlockVaultKey(input.value, base64ToBytes(vaultSettings.kdfSaltBase64), {
             ciphertextBase64: vaultSettings.verifierCiphertextBase64,
             nonceBase64: vaultSettings.verifierNonceBase64,
             formatVersion: vaultSettings.verifierFormatVersion
           });
-          if (plaintext !== VERIFIER_TEXT) throw new Error("Verifier mismatch.");
           vaultKey = derived;
           derived = null;
           renderVaultState();
@@ -2377,62 +2459,47 @@
           return;
         }
         const updating = editingId !== null;
-        if (!window.confirm((updating ? "Update" : "Save") + " this synthetic entry?")) return;
         const button = element(".entry-form button[type=submit]");
-        button.disabled = true;
         try {
-          const envelope = encryptRecordEnvelope(vaultKey, JSON.stringify(entry));
-          const response = await apiRequest(updating ? "/records/" + editingId : "/records", {
-            method: updating ? "PUT" : "POST",
-            body: JSON.stringify(envelope)
-          });
-          if (response.status !== (updating ? 204 : 201)) {
-            throw new Error("Could not save entry (HTTP " + response.status + ").");
-          }
-          clearEditor();
-          await loadRecords();
-          status(".entry-status", updating ? "Entry updated." : "Entry saved.");
+          await runAfterConfirmation(
+            (updating ? "Update" : "Save") + " this synthetic entry?",
+            (message) => window.confirm(message),
+            async () => {
+              button.disabled = true;
+              try {
+                const envelope = encryptRecordEnvelope(vaultKey, JSON.stringify(entry));
+                const response = await apiRequest(updating ? "/records/" + editingId : "/records", {
+                  method: updating ? "PUT" : "POST",
+                  body: JSON.stringify(envelope)
+                });
+                if (response.status !== (updating ? 204 : 201)) {
+                  throw new Error("Could not save entry (HTTP " + response.status + ").");
+                }
+                clearEditor();
+                await loadRecords();
+                status(".entry-status", updating ? "Entry updated." : "Entry saved.");
+              } finally {
+                button.disabled = false;
+              }
+            }
+          );
         } catch (error) {
           status(".entry-status", error instanceof Error ? error.message : "Could not save entry.");
-        } finally {
-          button.disabled = false;
         }
       }
       async function deleteRecord(id) {
-        if (!vaultKey || !window.confirm("Delete this synthetic entry?")) return;
+        if (!vaultKey) return;
         try {
-          const response = await apiRequest("/records/" + id, { method: "DELETE" });
-          if (response.status !== 204) throw new Error("Could not delete entry.");
-          if (editingId === id) clearEditor();
-          await loadRecords();
-          status(".entry-status", "Entry deleted.");
+          await runAfterConfirmation("Delete this synthetic entry?", (message) => window.confirm(message), async () => {
+            const response = await apiRequest("/records/" + id, { method: "DELETE" });
+            if (response.status !== 204) throw new Error("Could not delete entry.");
+            if (editingId === id) clearEditor();
+            await loadRecords();
+            status(".entry-status", "Entry deleted.");
+          });
         } catch (error) {
           status(".entry-status", error instanceof Error ? error.message : "Could not delete entry.");
         }
-      }
-      function probeDemoForm() {
-        if (location.origin !== "http://localhost:8080" || location.pathname !== "/demo-login.html") return false;
-        const form = document.querySelector("#veil-demo-form");
-        return Boolean(form?.querySelector('[name="username"]') && form?.querySelector('[name="password"]'));
-      }
-      function readDemoForm() {
-        if (location.origin !== "http://localhost:8080" || location.pathname !== "/demo-login.html") return null;
-        const form = document.querySelector("#veil-demo-form");
-        const username = form?.querySelector('[name="username"]');
-        const password = form?.querySelector('[name="password"]');
-        return username && password ? { url: location.origin, username: username.value, password: password.value } : null;
-      }
-      function fillDemoForm(usernameValue, passwordValue) {
-        if (location.origin !== "http://localhost:8080" || location.pathname !== "/demo-login.html") return false;
-        const form = document.querySelector("#veil-demo-form");
-        const username = form?.querySelector('[name="username"]');
-        const password = form?.querySelector('[name="password"]');
-        if (!username || !password) return false;
-        username.value = usernameValue;
-        password.value = passwordValue;
-        username.dispatchEvent(new Event("input", { bubbles: true }));
-        password.dispatchEvent(new Event("input", { bubbles: true }));
-        return true;
       }
       async function demoTabId() {
         const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -2481,7 +2548,7 @@
         try {
           const tabId = await demoTabId();
           if (!vaultKey) return;
-          if (!record || tabId === null || entryOrigin(record.entry.url) !== new URL(DEMO_URL).origin) {
+          if (!record || tabId === null || !entryMatchesOrigin(record.entry.url, DEMO_URL)) {
             status(".demo-status", "No exact-origin entry is available.");
             return;
           }
