@@ -8,3 +8,7 @@ AGENTS.md
 !/.env.example
 node_modules
 /backend/Online Application Receipt.pdf
+/docs/*
+!/docs/API-Curl-Examples.md
+!/docs/LocalSetup.md
+!/docs/DevelopmentLog.md

@@ -2,11 +2,15 @@
     "manifest_version": 3,
     "name": "Veil",
     "version": "0.1",
-    "description": "password manager",
+    "description": "Experimental vault demo for synthetic credentials only",
     "action": {
         "default_popup": "popup.html"
     },
+    "permissions": [
+        "activeTab",
+        "scripting"
+    ],
     "host_permissions": [
-        "http://localhost/*"
+        "http://localhost:8080/*"
     ]
 }

@@ -1,44 +1,69 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Veil</title>
+    <link rel="stylesheet" href="./popup.css">
 </head>
-
 <body>
-    <h1>Veil [Experimental]</h1>
-    <p>Synthetic credentials only</p>
+    <h1>Veil <small>Experimental</small></h1>
+    <p>Synthetic credentials only. Never use real accounts.</p>
 
     <form class="login">
         <h2>Account sign-in</h2>
-        <label for="account-email">Email:</label>
-        <input id="account-email" type="email" name="email" autocomplete="username" required>
-        <label for="account-password">Account password:</label>
-        <input id="account-password" type="password" name="password" autocomplete="current-password" required>
+        <label>Email <input type="email" name="email" autocomplete="username" required></label>
+        <label>Account password <input type="password" name="password" autocomplete="current-password" required></label>
         <button type="submit">Sign in</button>
     </form>
-
     <p class="login-status" role="status" aria-live="polite"></p>
 
     <section aria-labelledby="vault-heading">
         <h2 id="vault-heading">Vault</h2>
         <p class="vault-status" role="status" aria-live="polite"></p>
-
         <form class="create-vault" hidden>
-            <h3>Create your vault</h3>
-            <p>
-                This separate passphrase stays in the extension and is never sent to the API.
-                There is no recovery if you forget it; use synthetic data only.
-            </p>
-            <label for="vault-passphrase">Vault passphrase:</label>
-            <input id="vault-passphrase" type="password" name="vaultPassphrase" autocomplete="new-password" required>
+            <h3>Create vault</h3>
+            <p>The separate vault passphrase stays in this popup. There is no recovery.</p>
+            <label>Vault passphrase <input class="create-passphrase" type="password" autocomplete="new-password" required></label>
             <button type="submit">Create vault</button>
         </form>
+        <form class="unlock-vault" hidden>
+            <h3>Unlock vault</h3>
+            <label>Vault passphrase <input class="unlock-passphrase" type="password" autocomplete="current-password" required></label>
+            <button type="submit">Unlock</button>
+        </form>
+
+        <section class="unlocked-vault" hidden>
+            <button class="lock-vault" type="button">Lock vault</button>
+            <h3>Encrypted entries</h3>
+            <button class="refresh-records" type="button">Refresh entries</button>
+            <p class="records-status" role="status" aria-live="polite"></p>
+            <ul class="record-list"></ul>
+
+            <form class="entry-form">
+                <h3 class="editor-heading">Add synthetic entry</h3>
+                <label>Site URL <input class="entry-url" type="url" placeholder="http://localhost:8080" required></label>
+                <label>Username <input class="entry-username" type="text" autocomplete="off" required></label>
+                <label>Password <input class="entry-password" type="password" autocomplete="new-password" required></label>
+                <label>Notes <textarea class="entry-notes"></textarea></label>
+                <button type="submit">Save entry</button>
+                <button class="clear-editor" type="button">Clear editor</button>
+            </form>
+            <p class="entry-status" role="status" aria-live="polite"></p>
+
+            <section aria-labelledby="demo-heading">
+                <h3 id="demo-heading">Local demo page</h3>
+                <p>Open <a href="http://localhost:8080/demo-login.html" target="_blank" rel="noopener">the synthetic login page</a>, then reopen this popup.</p>
+                <button class="refresh-demo" type="button">Find demo form</button>
+                <p class="demo-status" role="status" aria-live="polite"></p>
+                <label>Matching entry <select class="matching-record"></select></label>
+                <button class="fill-demo" type="button" disabled>Fill selected entry</button>
+                <button class="capture-demo" type="button">Read demo form into editor</button>
+                <p>Review captured values in the editor and confirm Save. The demo form is never submitted by Veil.</p>
+            </section>
+        </section>
     </section>
 
     <script src="./popup.bundle.js"></script>
 </body>
-
 </html>

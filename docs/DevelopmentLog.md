@@ -176,3 +176,13 @@
 ### Resume point
 
 - Next: add existing-vault unlock in the extension. Show a passphrase form when settings exist, derive the key locally from the stored salt, decrypt and compare the verifier, keep the key in memory only after success, and clear it on failure. Never send the passphrase or key to the API.
+
+### Milestone 4 browser implementation follow-up
+
+- Added existing-vault unlock against the encrypted verifier, a manual Lock action, and a two-minute popup idle lock. The key and decrypted entries remain in popup memory and are cleared on local lock or API session expiry.
+- Connected the popup to encrypted record list, create, update, and delete routes. Entry JSON includes URL, username, password, and notes and is encrypted before API writes. Create and update require explicit confirmation.
+- Added a public local synthetic demo form, narrowly scoped active-tab scripting, exact-origin matching in the popup, user-selected autofill without submission, and a separate capture-to-editor action that still requires save confirmation.
+- Added `docs/Milestone4-Implementation.md` to explain the flow and updated `docs/Extension-Manual-Checks.md` with reproducible synthetic success and failure checks.
+- `npm run typecheck`, `npm run build`, and backend `./mvnw -q -DskipTests compile` completed successfully. The first backend compile attempt was blocked by the sandbox's Maven-cache lock; a compile with cache access succeeded. Browser runtime checks and automated tests for these new flows were not run. The demo page and extension interactions still need the documented manual review.
+- Next: manually exercise the synthetic browser flow in `docs/Extension-Manual-Checks.md`, report observed results, and correct any runtime issues before treating Milestone 4 acceptance as verified.
+- Follow-up: after being asked to try a wrong vault passphrase followed by the correct one in Chromium, the owner reported that the unlock flow works. Detailed UI or network captures were not provided. Record CRUD, demo autofill/capture, and lock/idle behavior remain unreported.
