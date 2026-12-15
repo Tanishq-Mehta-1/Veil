@@ -147,3 +147,32 @@
 ### Resume point
 
 - Next: extend the vault-settings schema and API to store and return the encrypted verification envelope, then update the synthetic curl examples and one-paste flow. After review, connect extension vault creation and existing-vault unlock to encrypt/check the verifier. Keep the derived key in memory only.
+
+## 2026-12-15
+
+### Completed and reviewed
+
+- Added V3 migration columns for verifier ciphertext, nonce, and format version as `NOT NULL`. The migration clears existing rows from `records` and `vault_settings` first so accounts can create fresh vaults; accounts and sessions remain.
+- Updated vault-settings API retrieval and creation to include the verifier envelope. Creation validates Base64 fields, the 16-byte KDF salt, minimum AEAD ciphertext length, 24-byte XChaCha nonce, and verifier format version 1. The API stores and returns opaque verifier bytes without decrypting them.
+- Updated the extension response guard to require all verifier fields and regenerated `popup.bundle.js` from `popup.ts`.
+- Added synthetic verifier success, retrieval, and invalid-input checks to the API curl guide's one-paste flow.
+
+### Verification and limitations
+
+- `npm run build` completed successfully; `git diff --check` reported no whitespace errors.
+- No automated tests were added or run. The owner later reported a successful full API curl flow using synthetic data; the assistant did not run the flow independently.
+- V3 is destructive to existing encrypted records and vault settings by design. If V3 has already been applied in a database, use a new migration version rather than editing the applied migration.
+
+### Follow-up: owner-reported API smoke run
+
+- The owner shared output from the updated one-paste flow. Health returned `200`, registration `201`, login succeeded with the token kept in a shell variable, and unauthenticated settings access returned `401`.
+- Creating vault settings returned `500`, so `set -e` stopped the block at step 5. The remaining verifier validation/retrieval, record CRUD, logout, and revoked-token checks did not run.
+- Follow-up startup output from the owner shows Flyway validated three migrations and found schema version 3 already up to date on `veil_dev`. This confirms V3 is applied for that backend startup; it does not establish the schema state of the earlier process that handled the failed request.
+- The owner then provided the request stack trace: the INSERT SQL used `:verifier_cipher` while `JdbcClient` registered `verifier_ciphertext`, causing the missing-parameter exception. Updated the SQL placeholder to `:verifier_ciphertext` to match the binding.
+- During follow-up review, corrected the GET query to select each vault-settings column separately; the current working copy had grouped the columns in parentheses, which would return a single composite value. This correction preceded the successful rerun below.
+- Added verifier Base64 decoding and structural checks for the minimum AEAD ciphertext length and 24-byte nonce so POST behavior matches the documented invalid-input cases. The owner-reported rerun below covers these checks.
+- After those corrections, the owner reported all 21 steps passed: health `200`, registration/login, unauthenticated settings `401`, settings creation `201`, duplicate `409`, invalid salt/verifier Base64, wrong nonce length, unsupported version, and missing verifier fields all `400`, verifier settings retrieved unchanged with `200`, record CRUD `201/200/204/204`, unauthenticated record list `401`, logout `204`, and revoked-token reuse `401`. The token was kept in a shell variable and not printed. This is owner-reported manual runtime verification.
+
+### Resume point
+
+- Next: add existing-vault unlock in the extension. Show a passphrase form when settings exist, derive the key locally from the stored salt, decrypt and compare the verifier, keep the key in memory only after success, and clear it on failure. Never send the passphrase or key to the API.

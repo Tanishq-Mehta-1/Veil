@@ -1,4 +1,4 @@
-import { bytesToBase64, deriveVaultKey, generateVaultSalt } from "./vault-crypto";
+import { bytesToBase64, deriveVaultKey, encryptRecordEnvelope, generateVaultSalt } from "./vault-crypto";
 
 const API_BASE_URL = "http://localhost:8080/api";
 const KDF_PARAMETERS = {
@@ -9,6 +9,9 @@ const KDF_PARAMETERS = {
 
 type VaultSettings = typeof KDF_PARAMETERS & {
     kdfSaltBase64: string;
+    verifierCiphertextBase64: string;
+    verifierNonceBase64: string;
+    verifierFormatVersion: number;
 };
 
 let bearerToken: string | null = null;
@@ -32,7 +35,10 @@ function isVaultSettings(value: unknown): value is VaultSettings {
     return settings.kdfAlgorithm === KDF_PARAMETERS.kdfAlgorithm
         && typeof settings.kdfSaltBase64 === "string"
         && settings.kdfOpslimit === KDF_PARAMETERS.kdfOpslimit
-        && settings.kdfMemlimitBytes === KDF_PARAMETERS.kdfMemlimitBytes;
+        && settings.kdfMemlimitBytes === KDF_PARAMETERS.kdfMemlimitBytes
+        && typeof settings.verifierCiphertextBase64 === "string"
+        && typeof settings.verifierNonceBase64 === "string"
+        && settings.verifierFormatVersion === 1;
 }
 
 function clearVaultKey(): void {
@@ -95,6 +101,7 @@ function initializeLogin(): void {
             form.hidden = true;
             setStatus(".login-status", "Signed in.");
             await getVaultSettings();
+
         } catch {
             setStatus(".login-status", "Could not reach the local API. Check that it is running.");
         } finally {
@@ -151,6 +158,7 @@ async function getVaultSettings(): Promise<void> {
 function initializeVaultCreation(): void {
     const form = document.querySelector<HTMLFormElement>(".create-vault");
     const passphraseInput = form?.querySelector<HTMLInputElement>("[name=vaultPassphrase]");
+
     if (!form || !passphraseInput) return;
 
     form.addEventListener("submit", async (event) => {
@@ -177,6 +185,15 @@ function initializeVaultCreation(): void {
             newlyDerivedKey = await deriveVaultKey(passphrase, salt);
             passphraseInput.value = "";
             const saltBase64 = bytesToBase64(salt);
+            const verifierData = encryptRecordEnvelope(newlyDerivedKey, "this is a verifier message")
+
+            const newVaultSettings: VaultSettings = {
+                ...KDF_PARAMETERS,
+                kdfSaltBase64: saltBase64,
+                verifierCiphertextBase64: verifierData.ciphertextBase64,
+                verifierNonceBase64: verifierData.nonceBase64,
+                verifierFormatVersion: verifierData.formatVersion
+            }
 
             const response = await fetch(`${API_BASE_URL}/vault-settings`, {
                 method: "POST",
@@ -184,7 +201,7 @@ function initializeVaultCreation(): void {
                     "Authorization": `Bearer ${bearerToken}`,
                     "Content-Type": "application/json",
                 },
-                body: JSON.stringify({ ...KDF_PARAMETERS, kdfSaltBase64: saltBase64 }),
+                body: JSON.stringify(newVaultSettings),
             });
 
             if (response.status === 409) {
@@ -209,10 +226,12 @@ function initializeVaultCreation(): void {
             clearVaultKey();
             vaultKey = newlyDerivedKey;
             newlyDerivedKey = null;
-            vaultSettings = { ...KDF_PARAMETERS, kdfSaltBase64: saltBase64 };
+
+            vaultSettings = newVaultSettings;
 
             showCreateVaultForm(false);
             setStatus(".vault-status", "Vault created. Its key is held in memory while this popup is open.");
+
         } catch (error) {
             const detail = error instanceof Error ? error.message : "Unknown error.";
             setStatus(".vault-status", detail);

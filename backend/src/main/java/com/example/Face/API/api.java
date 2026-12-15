@@ -83,7 +83,10 @@ public class api {
             @Size(max = 32, message = "algorithm name must not exceed 32 characters") @NotBlank String kdfAlgorithm,
             @NotBlank String kdfSaltBase64,
             @NotNull Long kdfOpslimit,
-            @NotNull Long kdfMemlimitBytes) {
+            @NotNull Long kdfMemlimitBytes,
+            @NotBlank String verifierCiphertextBase64,
+            @NotBlank String verifierNonceBase64,
+            @NotNull short verifierFormatVersion) {
     }
 
     @PostMapping("/auth/register")
@@ -265,7 +268,7 @@ public class api {
         Long account_id = (Long) authentication.getTokenAttributes().get("account_id");
 
         Optional<VaultSettings> fetched = jdbcClient
-                .sql("SELECT kdf_algorithm, kdf_salt_base64, kdf_opslimit, kdf_memlimit_bytes FROM vault_settings WHERE account_id = :account_id")
+                .sql("SELECT kdf_algorithm, kdf_salt_base64, kdf_opslimit, kdf_memlimit_bytes, verifier_ciphertext_base64, verifier_nonce_base64, verifier_format_version FROM vault_settings WHERE account_id = :account_id")
                 .param("account_id", account_id)
                 .query(VaultSettings.class)
                 .optional();
@@ -288,11 +291,22 @@ public class api {
             return ResponseEntity.badRequest().body("invalid vault settings");
         }
 
-        // initial provisional settings check
+        byte[] verifierCiphertextBytes;
+        byte[] verifierNonceBytes;
+        try {
+            verifierCiphertextBytes = Base64.getDecoder().decode(vault.verifierCiphertextBase64());
+            verifierNonceBytes = Base64.getDecoder().decode(vault.verifierNonceBase64());
+        } catch (IllegalArgumentException exception) {
+            return ResponseEntity.badRequest().body("invalid vault settings");
+        }
+
         if (!vault.kdfAlgorithm().equals("argon2id-v19")
                 || saltBytes.length != 16
                 || vault.kdfOpslimit() != 2
-                || vault.kdfMemlimitBytes() != 19922944) {
+                || vault.kdfMemlimitBytes() != 19922944
+                || verifierCiphertextBytes.length < 16
+                || verifierNonceBytes.length != 24
+                || vault.verifierFormatVersion != 1) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("invalid vault settings");
         }
 
@@ -300,12 +314,15 @@ public class api {
 
         // insert settings
         int updated = jdbcClient
-                .sql("INSERT INTO vault_settings(account_id, kdf_algorithm, kdf_salt_base64, kdf_opslimit, kdf_memlimit_bytes) VALUES (:account_id, :kdf_algorithm, :kdf_salt_base64, :kdf_opslimit, :kdf_memlimit_bytes) ON CONFLICT (account_id) DO NOTHING")
+                .sql("INSERT INTO vault_settings(account_id, kdf_algorithm, kdf_salt_base64, kdf_opslimit, kdf_memlimit_bytes, verifier_ciphertext_base64, verifier_nonce_base64, verifier_format_version) VALUES (:account_id, :kdf_algorithm, :kdf_salt_base64, :kdf_opslimit, :kdf_memlimit_bytes, :verifier_ciphertext, :verifier_nonce, :verifier_format) ON CONFLICT (account_id) DO NOTHING")
                 .param("account_id", account_id)
                 .param("kdf_algorithm", vault.kdfAlgorithm())
                 .param("kdf_salt_base64", vault.kdfSaltBase64())
                 .param("kdf_opslimit", vault.kdfOpslimit())
                 .param("kdf_memlimit_bytes", vault.kdfMemlimitBytes())
+                .param("verifier_ciphertext", vault.verifierCiphertextBase64())
+                .param("verifier_nonce", vault.verifierNonceBase64())
+                .param("verifier_format", vault.verifierFormatVersion())
                 .update();
 
         if (updated == 1)

@@ -6,9 +6,11 @@ Start PostgreSQL and the API using [LocalSetup.md](LocalSetup.md). Run the shell
 
 ## One-paste smoke check
 
-The owner reported a successful run of this complete block on 2026-12-13: health 200, registration 201, unauthenticated settings 401, settings create 201, duplicate 409, malformed Base64 400, settings retrieval 200 preserving the original salt, record CRUD success, unauthenticated records 401, logout 204, and revoked-token reuse 401.
+The owner reported a successful run of this complete 21-step block on 2026-12-15 using synthetic data: health `200`, registration `201`, unauthenticated settings `401`, settings create `201`, duplicate `409`, malformed salt/verifier Base64, wrong verifier nonce length, unsupported verifier version, and missing verifier fields all `400`, settings retrieval `200` with the original verifier values, record CRUD success, unauthenticated record list `401`, logout `204`, and revoked-token reuse `401`. These are owner-reported manual results, not automated tests. Start PostgreSQL and the API with the current migration before using this block.
 
-Paste this whole block into a terminal while the API is running. It creates a fresh synthetic account, logs in, checks vault-settings authentication/creation/duplicate/validation/retrieval, creates/lists/updates/deletes a record, then logs out and checks that the token is rejected. It does not print the raw token. The salts and record bytes are dummy API-smoke-check values, not production vault material or encryption output from the extension.
+The V3 migration intentionally deletes all existing rows from `records` and `vault_settings` so the new verifier columns can be required. It leaves accounts and sessions intact.
+
+Paste this whole block into a terminal while the API is running. It creates a fresh synthetic account, logs in, checks vault-settings authentication/creation/duplicate/validation/retrieval, creates/lists/updates/deletes a record, then logs out and checks that the token is rejected. It does not print the raw token. The salts, verifier bytes, and record bytes are dummy API-smoke-check values, not production vault material or encryption output from the extension.
 
 ```sh
 set -eu
@@ -19,65 +21,101 @@ TEST_USERNAME="veil_test_$TEST_ID"
 TEST_EMAIL="veil-test-$TEST_ID@example.invalid"
 TEST_PASSWORD='Synthetic-Only-Example-42!'
 
-echo '1/17 Health check (expect 200):'
+echo '1/21 Health check (expect 200):'
 curl --fail-with-body -i "$BASE_URL/api/health"
 
-echo '2/17 Register synthetic account (expect 201):'
+echo '2/21 Register synthetic account (expect 201):'
 curl --fail-with-body -i -X POST "$BASE_URL/api/auth/register" \
   -H 'Content-Type: application/json' \
   --data "{\"username\":\"$TEST_USERNAME\",\"email\":\"$TEST_EMAIL\",\"password\":\"$TEST_PASSWORD\"}"
 
-echo '3/17 Login (expect 200; token is captured, not printed):'
+echo '3/21 Login (expect 200; token is captured, not printed):'
 TOKEN="$(curl --fail --silent --show-error -X POST "$BASE_URL/api/auth/login" \
   -H 'Content-Type: application/json' \
   --data "{\"username\":\"$TEST_USERNAME\",\"password\":\"$TEST_PASSWORD\"}")"
 
-echo '4/17 Unauthenticated vault-settings request (expect 401):'
+echo '4/21 Unauthenticated vault-settings request (expect 401):'
 UNAUTH_SETTINGS_STATUS="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
   "$BASE_URL/api/vault-settings")"
 printf 'HTTP %s\n' "$UNAUTH_SETTINGS_STATUS"
 [ "$UNAUTH_SETTINGS_STATUS" = '401' ]
 
-echo '5/17 Create vault settings with dummy salt (expect 201):'
+echo '5/21 Create vault settings with dummy salt and verifier (expect 201):'
 curl --fail-with-body -i -X POST "$BASE_URL/api/vault-settings" \
   -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
-  --data '{"kdfAlgorithm":"argon2id-v19","kdfSaltBase64":"AQEBAQEBAQEBAQEBAQEBAQ==","kdfOpslimit":2,"kdfMemlimitBytes":19922944}'
+  --data '{"kdfAlgorithm":"argon2id-v19","kdfSaltBase64":"AQEBAQEBAQEBAQEBAQEBAQ==","kdfOpslimit":2,"kdfMemlimitBytes":19922944,"verifierCiphertextBase64":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4v","verifierNonceBase64":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYX","verifierFormatVersion":1}'
 
-echo '6/17 Duplicate create with a different salt (expect 409; must not overwrite):'
+echo '6/21 Duplicate create with different settings (expect 409; must not overwrite):'
 DUPLICATE_SETTINGS_STATUS="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
   -X POST "$BASE_URL/api/vault-settings" \
   -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
-  --data '{"kdfAlgorithm":"argon2id-v19","kdfSaltBase64":"AgICAgICAgICAgICAgICAg==","kdfOpslimit":2,"kdfMemlimitBytes":19922944}')"
+  --data '{"kdfAlgorithm":"argon2id-v19","kdfSaltBase64":"AgICAgICAgICAgICAgICAg==","kdfOpslimit":2,"kdfMemlimitBytes":19922944,"verifierCiphertextBase64":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4v","verifierNonceBase64":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYX","verifierFormatVersion":1}')"
 printf 'HTTP %s\n' "$DUPLICATE_SETTINGS_STATUS"
 [ "$DUPLICATE_SETTINGS_STATUS" = '409' ]
 
-echo '7/17 Malformed Base64 salt (expect 400):'
+echo '7/21 Malformed Base64 salt (expect 400):'
 INVALID_SETTINGS_STATUS="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
   -X POST "$BASE_URL/api/vault-settings" \
   -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
-  --data '{"kdfAlgorithm":"argon2id-v19","kdfSaltBase64":"%%%invalid%%%","kdfOpslimit":2,"kdfMemlimitBytes":19922944}')"
+  --data '{"kdfAlgorithm":"argon2id-v19","kdfSaltBase64":"%%%invalid%%%","kdfOpslimit":2,"kdfMemlimitBytes":19922944,"verifierCiphertextBase64":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4v","verifierNonceBase64":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYX","verifierFormatVersion":1}')"
 printf 'HTTP %s\n' "$INVALID_SETTINGS_STATUS"
 [ "$INVALID_SETTINGS_STATUS" = '400' ]
 
-echo '8/17 Retrieve settings; original salt must remain stored (expect 200):'
+echo '8/21 Malformed verifier Base64 (expect 400):'
+INVALID_VERIFIER_STATUS="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+  -X POST "$BASE_URL/api/vault-settings" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data '{"kdfAlgorithm":"argon2id-v19","kdfSaltBase64":"AQEBAQEBAQEBAQEBAQEBAQ==","kdfOpslimit":2,"kdfMemlimitBytes":19922944,"verifierCiphertextBase64":"%%%invalid%%%","verifierNonceBase64":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYX","verifierFormatVersion":1}')"
+printf 'HTTP %s\n' "$INVALID_VERIFIER_STATUS"
+[ "$INVALID_VERIFIER_STATUS" = '400' ]
+
+echo '9/21 Verifier nonce with wrong decoded length (expect 400):'
+INVALID_NONCE_STATUS="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+  -X POST "$BASE_URL/api/vault-settings" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data '{"kdfAlgorithm":"argon2id-v19","kdfSaltBase64":"AQEBAQEBAQEBAQEBAQEBAQ==","kdfOpslimit":2,"kdfMemlimitBytes":19922944,"verifierCiphertextBase64":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4v","verifierNonceBase64":"AAECAwQFBgcICQoLDA0ODxAREhMUFRY=","verifierFormatVersion":1}')"
+printf 'HTTP %s\n' "$INVALID_NONCE_STATUS"
+[ "$INVALID_NONCE_STATUS" = '400' ]
+
+echo '10/21 Unsupported verifier format version (expect 400):'
+INVALID_VERSION_STATUS="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+  -X POST "$BASE_URL/api/vault-settings" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data '{"kdfAlgorithm":"argon2id-v19","kdfSaltBase64":"AQEBAQEBAQEBAQEBAQEBAQ==","kdfOpslimit":2,"kdfMemlimitBytes":19922944,"verifierCiphertextBase64":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4v","verifierNonceBase64":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYX","verifierFormatVersion":2}')"
+printf 'HTTP %s\n' "$INVALID_VERSION_STATUS"
+[ "$INVALID_VERSION_STATUS" = '400' ]
+
+echo '11/21 Missing verifier fields (expect 400):'
+MISSING_VERIFIER_STATUS="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+  -X POST "$BASE_URL/api/vault-settings" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data '{"kdfAlgorithm":"argon2id-v19","kdfSaltBase64":"AQEBAQEBAQEBAQEBAQEBAQ==","kdfOpslimit":2,"kdfMemlimitBytes":19922944}')"
+printf 'HTTP %s\n' "$MISSING_VERIFIER_STATUS"
+[ "$MISSING_VERIFIER_STATUS" = '400' ]
+
+echo '12/21 Retrieve settings; original salt and verifier must remain stored (expect 200):'
 SETTINGS="$(curl --fail --silent --show-error "$BASE_URL/api/vault-settings" \
   -H "Authorization: Bearer $TOKEN")"
 printf '%s\n' "$SETTINGS"
 case "$SETTINGS" in
-  *'"kdfAlgorithm":"argon2id-v19"'*'"kdfSaltBase64":"AQEBAQEBAQEBAQEBAQEBAQ=="'*'"kdfOpslimit":2'*'"kdfMemlimitBytes":19922944'*) ;;
+  *'"kdfAlgorithm":"argon2id-v19"'*'"kdfSaltBase64":"AQEBAQEBAQEBAQEBAQEBAQ=="'*'"kdfOpslimit":2'*'"kdfMemlimitBytes":19922944'*'"verifierCiphertextBase64":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4v"'*'"verifierNonceBase64":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYX"'*'"verifierFormatVersion":1'*) ;;
   *) echo 'Vault settings do not match the original submitted values.' >&2; exit 1 ;;
 esac
 
-echo '9/17 Create synthetic record (expect 201):'
+echo '13/21 Create synthetic record (expect 201):'
 curl --fail-with-body -i -X POST "$BASE_URL/api/records" \
   -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   --data '{"ciphertextBase64":"AAECAwQFBgcICQoLDA0ODw==","nonceBase64":"AAECAwQFBgcICQoL","formatVersion":1}'
 
-echo "10/17 List this account's records (expect 200 with one record):"
+echo "14/21 List this account's records (expect 200 with one record):"
 RECORDS="$(curl --fail --silent --show-error "$BASE_URL/api/records" \
   -H "Authorization: Bearer $TOKEN")"
 printf '%s\n' "$RECORDS"
@@ -88,13 +126,13 @@ esac
 RECORD_ID="$(printf '%s\n' "$RECORDS" | sed -n 's/.*"recordId":\([0-9][0-9]*\).*/\1/p')"
 [ -n "$RECORD_ID" ]
 
-echo '11/17 Update the record (expect 204):'
+echo '15/21 Update the record (expect 204):'
 curl --fail-with-body -i -X PUT "$BASE_URL/api/records/$RECORD_ID" \
   -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   --data '{"ciphertextBase64":"EBESExQVFhcYGRobDA0ODw==","nonceBase64":"EBESExQVFhcYGRob","formatVersion":1}'
 
-echo "12/17 Confirm the update (expect the updated ciphertext):"
+echo "16/21 Confirm the update (expect the updated ciphertext):"
 UPDATED_RECORDS="$(curl --fail --silent --show-error "$BASE_URL/api/records" \
   -H "Authorization: Bearer $TOKEN")"
 printf '%s\n' "$UPDATED_RECORDS"
@@ -103,26 +141,26 @@ case "$UPDATED_RECORDS" in
   *) echo 'Updated ciphertext was not returned.' >&2; exit 1 ;;
 esac
 
-echo '13/17 Delete the record (expect 204):'
+echo '17/21 Delete the record (expect 204):'
 curl --fail-with-body -i -X DELETE "$BASE_URL/api/records/$RECORD_ID" \
   -H "Authorization: Bearer $TOKEN"
 
-echo '14/17 Confirm the record was deleted (expect an empty list):'
+echo '18/21 Confirm the record was deleted (expect an empty list):'
 REMAINING_RECORDS="$(curl --fail --silent --show-error "$BASE_URL/api/records" \
   -H "Authorization: Bearer $TOKEN")"
 printf '%s\n' "$REMAINING_RECORDS"
 [ "$REMAINING_RECORDS" = '[]' ]
 
-echo '15/17 Unauthenticated record list (expect 401):'
+echo '19/21 Unauthenticated record list (expect 401):'
 UNAUTH_STATUS="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$BASE_URL/api/records")"
 printf 'HTTP %s\n' "$UNAUTH_STATUS"
 [ "$UNAUTH_STATUS" = '401' ]
 
-echo '16/17 Logout (expect 204):'
+echo '20/21 Logout (expect 204):'
 curl --fail-with-body -i -X POST "$BASE_URL/api/auth/logout" \
   -H "Authorization: Bearer $TOKEN"
 
-echo '17/17 Reuse logged-out token (expect 401):'
+echo '21/21 Reuse logged-out token (expect 401):'
 REVOKED_STATUS="$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$BASE_URL/api/auth/logout" \
   -H "Authorization: Bearer $TOKEN")"
 printf 'HTTP %s\n' "$REVOKED_STATUS"
@@ -393,15 +431,15 @@ curl -i http://localhost:8080/api/vault-settings \
   -H "Authorization: Bearer $VEIL_TOKEN"
 ```
 
-To create settings once for a fresh synthetic account, send a 16-byte sample salt encoded as standard Base64. The example salt is fixed dummy data for an API smoke check; the extension must generate a random salt for actual vaults. Expect 201:
+To create settings once for a fresh synthetic account, send a 16-byte sample salt plus dummy verifier ciphertext and a 24-byte sample nonce, all Base64 encoded. These fixed values are API smoke-check data, not real encryption output; the extension encrypts the verifier with the vault key. Expect 201:
 
 ```sh
 curl -i -X POST http://localhost:8080/api/vault-settings \
   -H "Authorization: Bearer $VEIL_TOKEN" \
   -H 'Content-Type: application/json' \
-  --data '{"kdfAlgorithm":"argon2id-v19","kdfSaltBase64":"AQEBAQEBAQEBAQEBAQEBAQ==","kdfOpslimit":2,"kdfMemlimitBytes":19922944}'
+  --data '{"kdfAlgorithm":"argon2id-v19","kdfSaltBase64":"AQEBAQEBAQEBAQEBAQEBAQ==","kdfOpslimit":2,"kdfMemlimitBytes":19922944,"verifierCiphertextBase64":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4v","verifierNonceBase64":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYX","verifierFormatVersion":1}'
 ```
 
-Repeat the same POST for that account. Expect 409 and confirm the original salt remains unchanged. For malformed Base64, a decoded salt with a length other than 16, the wrong algorithm, or other parameter values, expect 400. The API implementation should return 200 from GET for this account with its public `kdfAlgorithm`, `kdfSaltBase64`, `kdfOpslimit`, and `kdfMemlimitBytes`; memory is reported in bytes. With a second account, expect only that account's settings, or 404 if it has none. Do not treat an expired token's 401 as evidence of missing settings. A database/mapping error must not be disguised as 404.
+Repeat the same POST for that account. Expect 409 and confirm the original KDF settings and verifier remain unchanged. Missing verifier fields, malformed Base64, a verifier nonce that does not decode to 24 bytes, an unsupported verifier format version, a decoded salt with a length other than 16, the wrong KDF algorithm, or other unsupported KDF parameters should return 400. GET should return the submitted `verifierCiphertextBase64`, `verifierNonceBase64`, and `verifierFormatVersion` along with `kdfAlgorithm`, `kdfSaltBase64`, `kdfOpslimit`, and `kdfMemlimitBytes`; memory is reported in bytes. With a second account, expect only that account's settings, or 404 if it has none. Do not treat an expired token's 401 as evidence of missing settings. A database/mapping error must not be disguised as 404.
 
 After checking, log out using the existing logout example and unset `VEIL_TOKEN`. Never paste tokens into source files, screenshots, or shared output.
