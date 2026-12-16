@@ -6,9 +6,14 @@
     "action": {
         "default_popup": "popup.html"
     },
+    "background": {
+        "service_worker": "session-worker.bundle.js"
+    },
     "permissions": [
         "activeTab",
-        "scripting"
+        "scripting",
+        "storage",
+        "alarms"
     ],
     "host_permissions": [
         "http://localhost:8080/*"

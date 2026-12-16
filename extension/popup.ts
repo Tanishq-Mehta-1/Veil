@@ -4,12 +4,22 @@ import {
     type EncryptedRecordEnvelope,
 } from "./vault-crypto";
 import { fillDemoForm, probeDemoForm, readDemoForm } from "./demo-form";
-import { loginIdentityPayload } from "./auth-flow";
+import { fetchFromApi, loginFailureMessage, loginIdentityPayload, SERVER_UNAVAILABLE } from "./auth-flow";
+import { SessionState, VAULT_IDLE_MS } from "./session-state";
 import {
     clearVaultMemory, entryMatchesOrigin, entryOrigin, resetIdleLockTimer, runAfterConfirmation,
 } from "./vault-workflow";
 
 declare const chrome: {
+    storage: { session: {
+        get(key: string): Promise<Record<string, unknown>>;
+        set(items: Record<string, unknown>): Promise<void>;
+        remove(key: string): Promise<void>;
+    } };
+    alarms: {
+        create(name: string, info: { when: number }): Promise<void>;
+        clear(name: string): Promise<boolean>;
+    };
     tabs: { query(options: { active: boolean; currentWindow: boolean }): Promise<Array<{ id?: number; url?: string }>> };
     scripting: {
         executeScript(options: {
@@ -22,7 +32,7 @@ declare const chrome: {
 
 const API_BASE_URL = "http://localhost:8080/api";
 const DEMO_URL = "http://localhost:8080/demo-login.html";
-const IDLE_MS = 2 * 60 * 1000;
+const session = new SessionState(chrome.storage.session, chrome.alarms);
 const KDF_PARAMETERS = {
     kdfAlgorithm: "argon2id-v19",
     kdfOpslimit: 2,
@@ -48,6 +58,10 @@ let editingId: number | null = null;
 let activeDemoTabId: number | null = null;
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 let authMode: "login" | "register" = "login";
+let vaultDeadline: number | null = null;
+let apiDeadline: number | null = null;
+let apiTimer: ReturnType<typeof setTimeout> | null = null;
+let restoringSession = true;
 
 function element<T extends HTMLElement>(selector: string): T {
     const found = document.querySelector<T>(selector);
@@ -57,6 +71,12 @@ function element<T extends HTMLElement>(selector: string): T {
 
 function status(selector: string, message: string): void {
     element<HTMLElement>(selector).textContent = message;
+}
+
+function authError(message: string): void {
+    const target = element<HTMLElement>(".login-status");
+    target.textContent = message;
+    target.classList.toggle("is-error", Boolean(message));
 }
 
 function show(selector: string, visible: boolean): void {
@@ -93,14 +113,40 @@ function isVaultEntry(value: unknown): value is VaultEntry {
         && typeof entry.notes === "string";
 }
 
-function resetIdleTimer(): void {
+function scheduleIdleTimer(): void {
     idleTimer = resetIdleLockTimer(
         idleTimer,
         Boolean(vaultKey),
-        IDLE_MS,
+        Math.max(0, (vaultDeadline ?? 0) - Date.now()),
         (callback, delay) => setTimeout(callback, delay),
         timer => clearTimeout(timer),
-        () => lockVault("Vault locked after two minutes of inactivity."),
+        () => { void lockVault("Vault locked after two minutes of inactivity."); },
+    );
+}
+
+function onUserActivity(): void {
+    if (apiDeadline !== null && Date.now() >= apiDeadline) {
+        void requestSignInAgain();
+        return;
+    }
+    if (!vaultKey || !bearerToken || vaultDeadline === null) return;
+    const now = Date.now();
+    if (now >= vaultDeadline) {
+        void lockVault("Vault locked after two minutes of inactivity.");
+        return;
+    }
+    vaultDeadline = now + VAULT_IDLE_MS;
+    scheduleIdleTimer();
+    void session.touchVault(bearerToken, now).then(deadline => {
+        if (deadline === null && vaultKey) void lockVault("Vault locked after two minutes of inactivity.");
+    }).catch(() => { if (vaultKey) void lockVault("Could not keep vault unlocked."); });
+}
+
+function scheduleApiTimer(): void {
+    if (apiTimer !== null) clearTimeout(apiTimer);
+    apiTimer = apiDeadline === null ? null : setTimeout(
+        () => { void requestSignInAgain(); },
+        Math.max(0, apiDeadline - Date.now()),
     );
 }
 
@@ -108,11 +154,12 @@ function clearVaultKey(): void {
     idleTimer = resetIdleLockTimer(
         idleTimer,
         false,
-        IDLE_MS,
+        VAULT_IDLE_MS,
         (callback, delay) => setTimeout(callback, delay),
         timer => clearTimeout(timer),
-        () => lockVault("Vault locked after two minutes of inactivity."),
+        () => { void lockVault("Vault locked after two minutes of inactivity."); },
     );
+    vaultDeadline = null;
     const cleared = clearVaultMemory(vaultKey, openRecords);
     vaultKey = cleared.key;
     openRecords = cleared.entries;
@@ -125,11 +172,12 @@ function clearVaultKey(): void {
 function renderVaultState(): void {
     const signedIn = Boolean(bearerToken);
     const unlocked = signedIn && Boolean(vaultKey);
-    show(".auth-view", !signedIn);
+    show(".auth-view", !signedIn && !restoringSession);
     show(".login", !signedIn && authMode === "login");
     show(".register", !signedIn && authMode === "register");
-    show(".vault-view", signedIn);
-    show(".vault-loading", signedIn && !settingsLoaded);
+    show(".sign-out", signedIn);
+    show(".vault-view", signedIn || restoringSession);
+    show(".vault-loading", restoringSession || signedIn && !settingsLoaded);
     show(".vault-gate", signedIn && settingsLoaded && !unlocked);
     show(".create-vault", signedIn && settingsLoaded && !vaultSettings);
     show(".unlock-vault", signedIn && settingsLoaded && Boolean(vaultSettings) && !unlocked);
@@ -138,27 +186,31 @@ function renderVaultState(): void {
 
 function switchAuthMode(mode: "login" | "register"): void {
     authMode = mode;
-    status(".login-status", "");
+    authError("");
     status(".register-status", "");
     renderVaultState();
     element<HTMLInputElement>(mode === "login" ? "#login-identifier" : "#register-username").focus();
 }
 
-function lockVault(message = ""): void {
+async function lockVault(message = ""): Promise<void> {
     clearVaultKey();
     renderVaultState();
     status(".vault-status", message);
+    await session.clearVault();
 }
 
-function requestSignInAgain(): void {
+async function requestSignInAgain(): Promise<void> {
     clearVaultKey();
     bearerToken = null;
+    apiDeadline = null;
+    scheduleApiTimer();
     vaultSettings = null;
     settingsLoaded = false;
     authMode = "login";
     renderVaultState();
-    status(".login-status", "API session expired. Sign in again.");
+    authError("API session expired. Sign in again.");
     status(".vault-status", "");
+    await session.clearAll();
 }
 
 async function apiRequest(path: string, options: RequestInit = {}): Promise<Response> {
@@ -166,11 +218,12 @@ async function apiRequest(path: string, options: RequestInit = {}): Promise<Resp
     const headers = new Headers(options.headers);
     headers.set("Authorization", "Bearer " + bearerToken);
     if (options.body) headers.set("Content-Type", "application/json");
-    const response = await fetch(API_BASE_URL + path, { ...options, headers });
+    const response = await fetchFromApi(API_BASE_URL + path, { ...options, headers }, fetch);
     if (response.status === 401) {
-        requestSignInAgain();
+        await requestSignInAgain();
         throw new Error("API session expired. Sign in again.");
     }
+    if (response.status >= 500) throw new Error(SERVER_UNAVAILABLE);
     return response;
 }
 
@@ -291,10 +344,11 @@ async function createVault(event: SubmitEvent): Promise<void> {
         if (response.status !== 201) throw new Error("Could not create vault (HTTP " + response.status + ").");
         vaultSettings = settings;
         settingsLoaded = true;
+        vaultDeadline = await session.saveUnlock(bearerToken, derived, Date.now());
         vaultKey = derived;
         derived = null;
         renderVaultState();
-        resetIdleTimer();
+        scheduleIdleTimer();
         status(".vault-status", "");
     } catch (error) {
         status(".vault-status", error instanceof Error ? error.message : "Could not create vault.");
@@ -323,10 +377,11 @@ async function unlockVault(event: SubmitEvent): Promise<void> {
             nonceBase64: vaultSettings.verifierNonceBase64,
             formatVersion: vaultSettings.verifierFormatVersion,
         });
+        vaultDeadline = await session.saveUnlock(bearerToken, derived, Date.now());
         vaultKey = derived;
         derived = null;
         renderVaultState();
-        resetIdleTimer();
+        scheduleIdleTimer();
         status(".vault-status", "");
     } catch {
         status(".vault-status", "Wrong vault passphrase or damaged verifier.");
@@ -352,31 +407,100 @@ async function signIn(event: SubmitEvent): Promise<void> {
     button.disabled = true;
     clearVaultKey();
     bearerToken = null;
+    apiDeadline = null;
+    scheduleApiTimer();
     vaultSettings = null;
     settingsLoaded = false;
+    authError("");
     renderVaultState();
     try {
-        const response = await fetch(API_BASE_URL + "/auth/login", {
+        await session.clearAll();
+        const loginStartedAt = Date.now();
+        const response = await fetchFromApi(API_BASE_URL + "/auth/login", {
             method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify(loginIdentityPayload(identifier, password)),
-        });
-        if (!response.ok) throw new Error("Sign-in failed. Check your details.");
+        }, fetch);
+        if (!response.ok) throw new Error(loginFailureMessage(response.status));
         const token = (await response.text()).trim();
         if (!token) throw new Error("The API returned an empty token.");
+        apiDeadline = await session.saveLogin(token, loginStartedAt);
         bearerToken = token;
+        scheduleApiTimer();
         form.reset();
-        status(".login-status", "");
+        authError("");
         status(".vault-status", "");
         renderVaultState();
         await loadVaultSettings();
     } catch (error) {
         if (!settingsLoaded) {
             bearerToken = null;
+            apiDeadline = null;
+            scheduleApiTimer();
             vaultSettings = null;
         }
-        status(".login-status", error instanceof Error ? error.message : "Could not reach the API.");
+        authError(error instanceof Error ? error.message : "Could not reach the API.");
     } finally {
         button.disabled = false;
+        renderVaultState();
+    }
+}
+
+async function signOut(): Promise<void> {
+    const token = bearerToken;
+    clearVaultKey();
+    bearerToken = null;
+    apiDeadline = null;
+    scheduleApiTimer();
+    vaultSettings = null;
+    settingsLoaded = false;
+    authMode = "login";
+    renderVaultState();
+    await session.clearAll();
+    if (token) {
+        try {
+            await fetch(API_BASE_URL + "/auth/logout", {
+                method: "POST", headers: { Authorization: "Bearer " + token },
+            });
+        } catch { /* Local sign-out is complete even if the API is unreachable. */ }
+    }
+}
+
+async function restoreSession(): Promise<void> {
+    try {
+        const saved = await session.restore(Date.now());
+        if (!saved) return;
+        bearerToken = saved.token;
+        apiDeadline = saved.apiExpiresAt;
+        scheduleApiTimer();
+        renderVaultState();
+        await loadVaultSettings();
+        if (saved.key && saved.vaultExpiresAt && vaultSettings && bearerToken === saved.token) {
+            if (Date.now() >= saved.vaultExpiresAt) {
+                await session.clearVault();
+            } else {
+                vaultKey = saved.key;
+                vaultDeadline = saved.vaultExpiresAt;
+                scheduleIdleTimer();
+                try { await loadRecords(); }
+                catch (error) {
+                    status(".records-status", error instanceof Error ? error.message : "Could not load records.");
+                }
+            }
+        } else if (saved.key) {
+            await session.clearVault();
+        }
+    } catch (error) {
+        if (bearerToken) {
+            clearVaultKey();
+            bearerToken = null;
+            apiDeadline = null;
+            scheduleApiTimer();
+            vaultSettings = null;
+            settingsLoaded = false;
+            authError(error instanceof Error ? error.message : "Could not restore session.");
+        }
+    } finally {
+        restoringSession = false;
         renderVaultState();
     }
 }
@@ -401,18 +525,19 @@ async function registerAccount(event: SubmitEvent): Promise<void> {
     button.disabled = true;
     status(".register-status", "Creating account…");
     try {
-        const response = await fetch(API_BASE_URL + "/auth/register", {
+        const response = await fetchFromApi(API_BASE_URL + "/auth/register", {
             method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ username, email, password }),
-        });
+        }, fetch);
         if (response.status !== 201) {
-            throw new Error(response.status === 400
+            throw new Error(response.status >= 500 ? SERVER_UNAVAILABLE : response.status === 400
                 ? "Could not create account. Check details or choose another username and email."
                 : "Could not create account (HTTP " + response.status + ").");
         }
         form.reset();
         switchAuthMode("login");
         element<HTMLInputElement>("#login-identifier").value = email;
+        authError("");
         status(".login-status", "Account created. Sign in.");
     } catch (error) {
         status(".register-status", error instanceof Error ? error.message : "Could not create account.");
@@ -561,7 +686,8 @@ document.addEventListener("DOMContentLoaded", () => {
     element<HTMLFormElement>(".create-vault").addEventListener("submit", event => { void createVault(event); });
     element<HTMLFormElement>(".unlock-vault").addEventListener("submit", event => { void unlockVault(event); });
     element<HTMLFormElement>(".entry-form").addEventListener("submit", event => { void saveRecord(event); });
-    element<HTMLButtonElement>(".lock-vault").addEventListener("click", () => lockVault());
+    element<HTMLButtonElement>(".lock-vault").addEventListener("click", () => { void lockVault(); });
+    element<HTMLButtonElement>(".sign-out").addEventListener("click", () => { void signOut(); });
     element<HTMLButtonElement>(".clear-editor").addEventListener("click", clearEditor);
     element<HTMLButtonElement>(".refresh-records").addEventListener("click", () => {
         void loadRecords().catch(error => status(".records-status", error instanceof Error ? error.message : "Could not load records."));
@@ -569,6 +695,7 @@ document.addEventListener("DOMContentLoaded", () => {
     element<HTMLButtonElement>(".refresh-demo").addEventListener("click", () => { void refreshDemoContext(); });
     element<HTMLButtonElement>(".capture-demo").addEventListener("click", () => { void captureDemoForm(); });
     element<HTMLButtonElement>(".fill-demo").addEventListener("click", () => { void fillSelectedDemo(); });
-    document.addEventListener("pointerdown", resetIdleTimer);
-    document.addEventListener("keydown", resetIdleTimer);
+    document.addEventListener("pointerdown", onUserActivity);
+    document.addEventListener("keydown", onUserActivity);
+    void restoreSession();
 });

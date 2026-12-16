@@ -82,5 +82,5 @@ jobs:
       - name: Build extension
         working-directory: extension
         run: npm run build
-      - name: Check committed popup bundle
-        run: git diff --exit-code -- extension/popup.bundle.js
+      - name: Check committed extension bundles
+        run: git diff --exit-code -- extension/popup.bundle.js extension/session-worker.bundle.js

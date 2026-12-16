@@ -16,6 +16,7 @@ body { width: 392px; min-height: 360px; max-height: 640px; margin: 0; overflow: 
 .brand-mark { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 11px; color: #fff; background: linear-gradient(145deg, #55a8f1, #276ec4); box-shadow: 0 5px 12px #276ec42a; font-size: 18px; font-weight: 800; }
 .brand-name { flex: 1; font-size: 18px; font-weight: 750; letter-spacing: -0.03em; }
 .prototype-badge { padding: 4px 8px; border: 1px solid #bedbf8; border-radius: 999px; color: var(--blue-dark); background: #ffffffb8; font-size: 10px; font-weight: 700; letter-spacing: 0.03em; }
+.sign-out { flex: none; font-size: 11px; }
 h1, h2, p { margin-top: 0; }
 h1 { margin-bottom: 16px; font-size: 24px; line-height: 1.2; letter-spacing: -0.04em; }
 h2 { margin-bottom: 4px; font-size: 17px; line-height: 1.3; letter-spacing: -0.02em; }
@@ -42,6 +43,7 @@ form.panel > .button-primary { width: 100%; margin-top: 18px; }
 .switch-view { margin: 16px 0 0; color: var(--muted); font-size: 12px; text-align: center; }
 .status-message { min-height: 0; margin: 9px 0 0; color: var(--blue-dark); font-size: 12px; overflow-wrap: anywhere; }
 .status-message:empty { display: none; }
+.login-status.is-error { padding: 9px 11px; border: 1px solid #f2bfc6; border-radius: 10px; color: #9f233b; background: #fff3f4; }
 .vault-view > .vault-status { margin: 0 0 12px; padding: 9px 11px; border: 1px solid #cfe5fa; border-radius: 10px; background: #edf7ff; }
 .vault-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 2px 2px 16px; }
 .vault-heading h1 { margin: 0; }

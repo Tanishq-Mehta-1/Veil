@@ -8,8 +8,8 @@
     "main": "popup.js",
     "scripts": {
         "test": "npm run build:test && node --test test/*.test.cjs",
-        "build:test": "node -e \"require('node:fs').mkdirSync('node_modules/.cache/veil-test',{recursive:true})\" && esbuild vault-crypto.ts vault-workflow.ts demo-form.ts auth-flow.ts --bundle --platform=node --format=cjs --outdir=node_modules/.cache/veil-test --out-extension:.js=.cjs",
-        "build": "esbuild popup.ts --bundle --outfile=popup.bundle.js",
+        "build:test": "node -e \"require('node:fs').mkdirSync('node_modules/.cache/veil-test',{recursive:true})\" && esbuild vault-crypto.ts vault-workflow.ts demo-form.ts auth-flow.ts session-state.ts --bundle --platform=node --format=cjs --outdir=node_modules/.cache/veil-test --out-extension:.js=.cjs",
+        "build": "esbuild popup.ts session-worker.ts --bundle --outdir=. --entry-names=[name].bundle",
         "typecheck": "tsc --noEmit"
     },
     "dependencies": {
