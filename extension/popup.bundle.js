@@ -2091,6 +2091,18 @@
     }
   });
 
+  // auth-flow.ts
+  function loginIdentityPayload(identifier, password) {
+    const value = identifier.trim();
+    if (!value) throw new Error("Enter an email or username.");
+    return value.includes("@") ? { email: value, password } : { username: value, password };
+  }
+  var init_auth_flow = __esm({
+    "auth-flow.ts"() {
+      "use strict";
+    }
+  });
+
   // vault-workflow.ts
   function entryOrigin(url) {
     const parsed = new URL(url);
@@ -2126,6 +2138,7 @@
     "popup.ts"() {
       init_vault_crypto();
       init_demo_form();
+      init_auth_flow();
       init_vault_workflow();
       var API_BASE_URL = "http://localhost:8080/api";
       var DEMO_URL = "http://localhost:8080/demo-login.html";
@@ -2143,6 +2156,7 @@
       var editingId = null;
       var activeDemoTabId = null;
       var idleTimer = null;
+      var authMode = "login";
       function element(selector) {
         const found = document.querySelector(selector);
         if (!found) throw new Error("Missing popup element: " + selector);
@@ -2197,12 +2211,26 @@
         renderMatches();
       }
       function renderVaultState() {
-        show(".login", !bearerToken);
-        show(".create-vault", Boolean(bearerToken && settingsLoaded && !vaultSettings));
-        show(".unlock-vault", Boolean(bearerToken && vaultSettings && !vaultKey));
-        show(".unlocked-vault", Boolean(bearerToken && vaultKey));
+        const signedIn = Boolean(bearerToken);
+        const unlocked = signedIn && Boolean(vaultKey);
+        show(".auth-view", !signedIn);
+        show(".login", !signedIn && authMode === "login");
+        show(".register", !signedIn && authMode === "register");
+        show(".vault-view", signedIn);
+        show(".vault-loading", signedIn && !settingsLoaded);
+        show(".vault-gate", signedIn && settingsLoaded && !unlocked);
+        show(".create-vault", signedIn && settingsLoaded && !vaultSettings);
+        show(".unlock-vault", signedIn && settingsLoaded && Boolean(vaultSettings) && !unlocked);
+        show(".unlocked-vault", unlocked);
       }
-      function lockVault(message = "Vault locked.") {
+      function switchAuthMode(mode) {
+        authMode = mode;
+        status(".login-status", "");
+        status(".register-status", "");
+        renderVaultState();
+        element(mode === "login" ? "#login-identifier" : "#register-username").focus();
+      }
+      function lockVault(message = "") {
         clearVaultKey();
         renderVaultState();
         status(".vault-status", message);
@@ -2212,9 +2240,10 @@
         bearerToken = null;
         vaultSettings = null;
         settingsLoaded = false;
+        authMode = "login";
         renderVaultState();
         status(".login-status", "API session expired. Sign in again.");
-        status(".vault-status", "Vault locked.");
+        status(".vault-status", "");
       }
       async function apiRequest(path, options = {}) {
         if (!bearerToken) throw new Error("Sign in to the API first.");
@@ -2233,7 +2262,10 @@
         form?.reset();
         editingId = null;
         const heading = document.querySelector(".editor-heading");
-        if (heading) heading.textContent = "Add synthetic entry";
+        if (heading) heading.textContent = "New entry";
+        const panel = document.querySelector(".editor-panel");
+        if (panel) panel.open = false;
+        status(".entry-status", "");
       }
       function renderRecords() {
         const list = element(".record-list");
@@ -2255,7 +2287,8 @@
           row.append(label, edit, remove);
           list.append(row);
         }
-        status(".records-status", openRecords.length + " synthetic entries loaded.");
+        status(".records-status", "");
+        show(".empty-records", openRecords.length === 0);
       }
       function renderMatches() {
         const select = element(".matching-record");
@@ -2270,7 +2303,7 @@
           select.append(option);
         }
         element(".fill-demo").disabled = matches.length === 0;
-        status(".demo-status", activeDemoTabId === null ? "Open the local demo login page, then reopen this popup." : matches.length + " exact-origin matches. Select one to fill.");
+        status(".demo-status", "");
       }
       async function loadRecords() {
         if (!vaultKey) return;
@@ -2299,7 +2332,7 @@
           vaultSettings = null;
           settingsLoaded = true;
           renderVaultState();
-          status(".vault-status", "No vault yet. Create one with a separate passphrase.");
+          status(".vault-status", "");
           return;
         }
         if (!response.ok) throw new Error("Could not load settings (HTTP " + response.status + ").");
@@ -2308,7 +2341,7 @@
         vaultSettings = settings;
         settingsLoaded = true;
         renderVaultState();
-        status(".vault-status", "Vault found. Enter its passphrase to unlock.");
+        status(".vault-status", "");
       }
       async function createVault(event) {
         event.preventDefault();
@@ -2320,7 +2353,6 @@
         button.disabled = true;
         let derived = null;
         try {
-          status(".vault-status", "Deriving vault key\u2026");
           const salt = generateVaultSalt();
           derived = await deriveVaultKey(input.value, salt);
           const verifier = encryptVerifierEnvelope(derived);
@@ -2343,7 +2375,7 @@
           derived = null;
           renderVaultState();
           resetIdleTimer();
-          status(".vault-status", "Vault created and unlocked.");
+          status(".vault-status", "");
         } catch (error) {
           status(".vault-status", error instanceof Error ? error.message : "Could not create vault.");
         } finally {
@@ -2368,7 +2400,6 @@
         button.disabled = true;
         let derived = null;
         try {
-          status(".vault-status", "Checking vault passphrase\u2026");
           derived = await unlockVaultKey(input.value, base64ToBytes(vaultSettings.kdfSaltBase64), {
             ciphertextBase64: vaultSettings.verifierCiphertextBase64,
             nonceBase64: vaultSettings.verifierNonceBase64,
@@ -2378,7 +2409,7 @@
           derived = null;
           renderVaultState();
           resetIdleTimer();
-          status(".vault-status", "Vault unlocked.");
+          status(".vault-status", "");
         } catch {
           status(".vault-status", "Wrong vault passphrase or damaged verifier.");
         } finally {
@@ -2399,9 +2430,9 @@
         const form = element(".login");
         const button = form.querySelector("button[type=submit]");
         const fields = new FormData(form);
-        const email = fields.get("email");
+        const identifier = fields.get("identifier");
         const password = fields.get("password");
-        if (typeof email !== "string" || typeof password !== "string") return;
+        if (typeof identifier !== "string" || typeof password !== "string") return;
         button.disabled = true;
         clearVaultKey();
         bearerToken = null;
@@ -2412,14 +2443,16 @@
           const response = await fetch(API_BASE_URL + "/auth/login", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ email, password })
+            body: JSON.stringify(loginIdentityPayload(identifier, password))
           });
           if (!response.ok) throw new Error("Sign-in failed. Check your details.");
           const token = (await response.text()).trim();
           if (!token) throw new Error("The API returned an empty token.");
           bearerToken = token;
           form.reset();
-          status(".login-status", "Signed in.");
+          status(".login-status", "");
+          status(".vault-status", "");
+          renderVaultState();
           await loadVaultSettings();
         } catch (error) {
           if (!settingsLoaded) {
@@ -2432,16 +2465,56 @@
           renderVaultState();
         }
       }
+      async function registerAccount(event) {
+        event.preventDefault();
+        const form = element(".register");
+        const button = form.querySelector("button[type=submit]");
+        const fields = new FormData(form);
+        const username = String(fields.get("username") ?? "").trim();
+        const email = String(fields.get("email") ?? "").trim();
+        const password = String(fields.get("password") ?? "");
+        const confirmation = String(fields.get("confirm") ?? "");
+        if (password !== confirmation) {
+          status(".register-status", "Account passwords do not match.");
+          return;
+        }
+        if (new TextEncoder().encode(password).length > 72) {
+          status(".register-status", "Account password must be at most 72 UTF-8 bytes.");
+          return;
+        }
+        button.disabled = true;
+        status(".register-status", "Creating account\u2026");
+        try {
+          const response = await fetch(API_BASE_URL + "/auth/register", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ username, email, password })
+          });
+          if (response.status !== 201) {
+            throw new Error(response.status === 400 ? "Could not create account. Check details or choose another username and email." : "Could not create account (HTTP " + response.status + ").");
+          }
+          form.reset();
+          switchAuthMode("login");
+          element("#login-identifier").value = email;
+          status(".login-status", "Account created. Sign in.");
+        } catch (error) {
+          status(".register-status", error instanceof Error ? error.message : "Could not create account.");
+        } finally {
+          element("#register-password").value = "";
+          element("#register-confirm").value = "";
+          button.disabled = false;
+        }
+      }
       function editRecord(id) {
         const record = openRecords.find((item) => item.recordId === id);
         if (!record) return;
+        element(".editor-panel").open = true;
         editingId = id;
         element(".entry-url").value = record.entry.url;
         element(".entry-username").value = record.entry.username;
         element(".entry-password").value = record.entry.password;
         element(".entry-notes").value = record.entry.notes;
-        element(".editor-heading").textContent = "Edit synthetic entry";
-        status(".entry-status", "Review the entry before saving.");
+        element(".editor-heading").textContent = "Edit entry";
       }
       async function saveRecord(event) {
         event.preventDefault();
@@ -2477,7 +2550,7 @@
                 }
                 clearEditor();
                 await loadRecords();
-                status(".entry-status", updating ? "Entry updated." : "Entry saved.");
+                status(".entry-status", updating ? "Updated." : "Saved.");
               } finally {
                 button.disabled = false;
               }
@@ -2495,7 +2568,7 @@
             if (response.status !== 204) throw new Error("Could not delete entry.");
             if (editingId === id) clearEditor();
             await loadRecords();
-            status(".entry-status", "Entry deleted.");
+            status(".entry-status", "Deleted.");
           });
         } catch (error) {
           status(".entry-status", error instanceof Error ? error.message : "Could not delete entry.");
@@ -2530,13 +2603,14 @@
           const fields = data;
           if (typeof fields.url !== "string" || typeof fields.username !== "string" || typeof fields.password !== "string" || !fields.username || !fields.password) throw new Error("Enter synthetic values in both demo fields.");
           const existing = openRecords.find((record) => entryOrigin(record.entry.url) === fields.url && record.entry.username === fields.username);
+          element(".editor-panel").open = true;
           editingId = existing?.recordId ?? null;
           element(".entry-url").value = fields.url;
           element(".entry-username").value = fields.username;
           element(".entry-password").value = fields.password;
           element(".entry-notes").value = existing?.entry.notes ?? "";
           element(".editor-heading").textContent = existing ? "Review update" : "Review new entry";
-          status(".entry-status", "Review the captured synthetic values, then choose Save.");
+          status(".entry-status", "");
         } catch (error) {
           status(".demo-status", error instanceof Error ? error.message : "Could not read demo form.");
         }
@@ -2557,7 +2631,7 @@
             func: fillDemoForm,
             args: [record.entry.username, record.entry.password]
           });
-          status(".demo-status", result?.result === true ? "Demo form filled. It was not submitted." : "Could not fill demo form.");
+          status(".demo-status", result?.result === true ? "Filled." : "Could not fill demo form.");
         } catch {
           status(".demo-status", "Could not access the demo form.");
         }
@@ -2569,6 +2643,11 @@
         element(".login").addEventListener("submit", (event) => {
           void signIn(event);
         });
+        element(".register").addEventListener("submit", (event) => {
+          void registerAccount(event);
+        });
+        element(".show-register").addEventListener("click", () => switchAuthMode("register"));
+        element(".show-login").addEventListener("click", () => switchAuthMode("login"));
         element(".create-vault").addEventListener("submit", (event) => {
           void createVault(event);
         });

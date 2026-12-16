@@ -7,63 +7,107 @@
     <link rel="stylesheet" href="./popup.css">
 </head>
 <body>
-    <h1>Veil <small>Experimental</small></h1>
-    <p>Synthetic credentials only. Never use real accounts.</p>
-
-    <form class="login">
-        <h2>Account sign-in</h2>
-        <label>Email <input type="email" name="email" autocomplete="username" required></label>
-        <label>Account password <input type="password" name="password" autocomplete="current-password" required></label>
-        <button type="submit">Sign in</button>
-    </form>
-    <p class="login-status" role="status" aria-live="polite"></p>
-
-    <section aria-labelledby="vault-heading">
-        <h2 id="vault-heading">Vault</h2>
-        <p class="vault-status" role="status" aria-live="polite"></p>
-        <form class="create-vault" hidden>
-            <h3>Create vault</h3>
-            <p>The separate vault passphrase stays in this popup. There is no recovery.</p>
-            <label>Vault passphrase <input class="create-passphrase" type="password" autocomplete="new-password" required></label>
-            <button type="submit">Create vault</button>
-        </form>
-        <form class="unlock-vault" hidden>
-            <h3>Unlock vault</h3>
-            <label>Vault passphrase <input class="unlock-passphrase" type="password" autocomplete="current-password" required></label>
-            <button type="submit">Unlock</button>
-        </form>
-
-        <section class="unlocked-vault" hidden>
-            <button class="lock-vault" type="button">Lock vault</button>
-            <h3>Encrypted entries</h3>
-            <button class="refresh-records" type="button">Refresh entries</button>
-            <p class="records-status" role="status" aria-live="polite"></p>
-            <ul class="record-list"></ul>
-
-            <form class="entry-form">
-                <h3 class="editor-heading">Add synthetic entry</h3>
-                <label>Site URL <input class="entry-url" type="url" placeholder="http://localhost:8080" required></label>
-                <label>Username <input class="entry-username" type="text" autocomplete="off" required></label>
-                <label>Password <input class="entry-password" type="password" autocomplete="new-password" required></label>
-                <label>Notes <textarea class="entry-notes"></textarea></label>
-                <button type="submit">Save entry</button>
-                <button class="clear-editor" type="button">Clear editor</button>
-            </form>
-            <p class="entry-status" role="status" aria-live="polite"></p>
-
-            <section aria-labelledby="demo-heading">
-                <h3 id="demo-heading">Local demo page</h3>
-                <p>Open <a href="http://localhost:8080/demo-login.html" target="_blank" rel="noopener">the synthetic login page</a>, then reopen this popup.</p>
-                <button class="refresh-demo" type="button">Find demo form</button>
-                <p class="demo-status" role="status" aria-live="polite"></p>
-                <label>Matching entry <select class="matching-record"></select></label>
-                <button class="fill-demo" type="button" disabled>Fill selected entry</button>
-                <button class="capture-demo" type="button">Read demo form into editor</button>
-                <p>Review captured values in the editor and confirm Save. The demo form is never submitted by Veil.</p>
+    <div class="app-shell">
+        <header class="app-header">
+            <span class="brand-mark" aria-hidden="true">V</span>
+            <span class="brand-name">Veil</span>
+            <span class="prototype-badge">Prototype</span>
+        </header>
+        <main>
+            <section class="auth-view" aria-label="Account access">
+                <form class="login panel">
+                    <h1>Sign in</h1>
+                    <label for="login-identifier">Email or username</label>
+                    <input id="login-identifier" name="identifier" type="text" autocomplete="username" placeholder="name@example.invalid" required>
+                    <label for="login-password">Account password</label>
+                    <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+                    <button class="button button-primary" type="submit">Sign in</button>
+                    <p class="login-status status-message" role="status" aria-live="polite"></p>
+                    <p class="switch-view"><button class="text-button show-register" type="button">Create account</button></p>
+                </form>
+                <form class="register panel" hidden>
+                    <h1>Create account</h1>
+                    <label for="register-username">Username</label>
+                    <input id="register-username" name="username" type="text" autocomplete="username" minlength="3" maxlength="50" pattern="[A-Za-z0-9_]+" title="Letters, numbers, and underscores only" required>
+                    <label for="register-email">Email</label>
+                    <input id="register-email" name="email" type="email" autocomplete="email" maxlength="255" placeholder="name@example.invalid" required>
+                    <label for="register-password">Account password</label>
+                    <input id="register-password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required>
+                    <label for="register-confirm">Confirm account password</label>
+                    <input id="register-confirm" name="confirm" type="password" autocomplete="new-password" minlength="8" maxlength="72" required>
+                    <button class="button button-primary" type="submit">Create account</button>
+                    <p class="register-status status-message" role="status" aria-live="polite"></p>
+                    <p class="switch-view"><button class="text-button show-login" type="button">Sign in</button></p>
+                </form>
             </section>
-        </section>
-    </section>
-
+            <section class="vault-view" aria-label="Vault" hidden>
+                <p class="vault-status status-message" role="status" aria-live="polite"></p>
+                <div class="vault-loading panel" hidden>
+                    <h1>Loading…</h1>
+                </div>
+                <div class="vault-gate">
+                    <form class="create-vault panel" hidden>
+                        <h1>Create vault</h1>
+                        <label for="create-passphrase">Vault passphrase</label>
+                        <input id="create-passphrase" class="create-passphrase" type="password" autocomplete="new-password" required>
+                        <button class="button button-primary" type="submit">Create vault</button>
+                    </form>
+                    <form class="unlock-vault panel" hidden>
+                        <h1>Unlock vault</h1>
+                        <label for="unlock-passphrase">Vault passphrase</label>
+                        <input id="unlock-passphrase" class="unlock-passphrase" type="password" autocomplete="current-password" required>
+                        <button class="button button-primary" type="submit">Unlock vault</button>
+                    </form>
+                </div>
+                <section class="unlocked-vault" aria-labelledby="entries-heading" hidden>
+                    <div class="vault-heading">
+                        <h1 id="entries-heading">Entries</h1>
+                        <button class="button button-quiet lock-vault" type="button">Lock</button>
+                    </div>
+                    <section class="panel entries-panel" aria-label="Saved entries">
+                        <div class="section-heading">
+                            <button class="button button-quiet refresh-records" type="button">Refresh</button>
+                        </div>
+                        <p class="records-status status-message" role="status" aria-live="polite"></p>
+                        <p class="empty-records" hidden>No entries yet.</p>
+                        <ul class="record-list"></ul>
+                    </section>
+                    <details class="panel editor-panel">
+                        <summary><span>Add or edit entry</span><span class="disclosure-icon" aria-hidden="true"></span></summary>
+                        <form class="entry-form">
+                            <h2 class="editor-heading">New entry</h2>
+                            <label for="entry-url">Site URL</label>
+                            <input id="entry-url" class="entry-url" type="url" placeholder="http://localhost:8080" required>
+                            <label for="entry-username">Username</label>
+                            <input id="entry-username" class="entry-username" type="text" autocomplete="off" required>
+                            <label for="entry-password">Password</label>
+                            <input id="entry-password" class="entry-password" type="password" autocomplete="new-password" required>
+                            <label for="entry-notes">Notes</label>
+                            <textarea id="entry-notes" class="entry-notes" rows="3"></textarea>
+                            <div class="button-row">
+                                <button class="button button-primary" type="submit">Save entry</button>
+                                <button class="button button-quiet clear-editor" type="button">Clear</button>
+                            </div>
+                        </form>
+                    </details>
+                    <p class="entry-status status-message" role="status" aria-live="polite"></p>
+                    <details class="panel demo-panel">
+                        <summary><span>Local demo tools</span><span class="disclosure-icon" aria-hidden="true"></span></summary>
+                        <a class="demo-link" href="http://localhost:8080/demo-login.html" target="_blank" rel="noopener">Open demo page</a>
+                        <button class="button button-quiet refresh-demo" type="button">Find demo form</button>
+                        <p class="demo-status status-message" role="status" aria-live="polite"></p>
+                        <label for="matching-record">Matching entry</label>
+                        <select id="matching-record" class="matching-record"></select>
+                        <div class="button-row">
+                            <button class="button button-primary fill-demo" type="button" disabled>Fill selected</button>
+                            <button class="button button-quiet capture-demo" type="button">Read into editor</button>
+                        </div>
+                    </details>
+                </section>
+            </section>
+        </main>
+        <footer>Prototype · Synthetic data only</footer>
+    </div>
     <script src="./popup.bundle.js"></script>
 </body>
 </html>
