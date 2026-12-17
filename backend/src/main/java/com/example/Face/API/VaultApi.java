@@ -46,24 +46,35 @@ public class VaultApi {
         if (!wrap.isObject() || !"xchacha20poly1305".equals(wrap.path("algorithm").asText())) throw new IllegalArgumentException();
         if (passphrase) {
             if (!"argon2id-v19".equals(wrap.path("kdf").asText())
-                    || wrap.path("memoryKiB").asInt(-1) != 19456 || wrap.path("iterations").asInt(-1) != 2
-                    || wrap.path("parallelism").asInt(-1) != 1) throw new IllegalArgumentException();
+                    || !integerEquals(wrap.path("memoryKiB"), 19456) || !integerEquals(wrap.path("iterations"), 2)
+                    || !integerEquals(wrap.path("parallelism"), 1)) throw new IllegalArgumentException();
         } else if (!"hkdf-sha256".equals(wrap.path("kdf").asText())) throw new IllegalArgumentException();
         binary(wrap, "salt", passphrase ? 16 : 32, passphrase ? 16 : 32);
         binary(wrap, "nonce", 24, 24);
         binary(wrap, "ciphertext", 48, 48);
     }
 
+    private static boolean integerEquals(JsonNode value, long expected) {
+        return value.isIntegralNumber() && value.canConvertToLong() && value.longValue() == expected;
+    }
+
+    private static long positiveRevision(JsonNode value) {
+        if (!value.isIntegralNumber() || !value.canConvertToLong() || value.longValue() < 1) {
+            throw new IllegalArgumentException();
+        }
+        return value.longValue();
+    }
+
     private static void header(JsonNode body, long revision) {
-        if (!body.isObject() || body.path("formatVersion").asInt(-1) != 2
-                || body.path("revision").asLong(-1) != revision) throw new IllegalArgumentException();
+        if (!body.isObject() || !integerEquals(body.path("formatVersion"), 2)
+                || !integerEquals(body.path("revision"), revision)) throw new IllegalArgumentException();
         binary(body, "vaultId", 16, 16);
         wrapper(body.path("passphraseWrap"), true);
         wrapper(body.path("recoveryWrap"), false);
     }
 
     private static void record(JsonNode body) {
-        if (!body.isObject() || body.path("formatVersion").asInt(-1) != 2) throw new IllegalArgumentException();
+        if (!body.isObject() || !integerEquals(body.path("formatVersion"), 2)) throw new IllegalArgumentException();
         binary(body, "recordId", 16, 16);
         binary(body, "nonce", 24, 24);
         if (binary(body, "ciphertext", -1, 65552).length < 16) throw new IllegalArgumentException();
@@ -146,18 +157,19 @@ public class VaultApi {
     public ResponseEntity<?> restore(@RequestParam long expectedRevision, @RequestBody JsonNode snapshot,
             BearerTokenAuthentication auth) {
         if (expectedRevision < 0 || expectedRevision == Long.MAX_VALUE) return ResponseEntity.badRequest().build();
+        if (snapshot == null || !snapshot.isObject()) return ResponseEntity.badRequest().build();
         JsonNode importedHeader = snapshot.path("header");
         JsonNode importedRecords = snapshot.path("records");
         try {
-            if (snapshot.path("snapshotVersion").asInt(-1) != 1 || !importedRecords.isArray()
+            if (!integerEquals(snapshot.path("snapshotVersion"), 1) || !importedRecords.isArray()
                     || importedRecords.size() > 500) throw new IllegalArgumentException();
-            long sourceRevision = importedHeader.path("revision").asLong(-1);
-            if (sourceRevision < 1) throw new IllegalArgumentException();
+            long sourceRevision = positiveRevision(importedHeader.path("revision"));
             header(importedHeader, sourceRevision);
             HashSet<String> ids = new HashSet<>();
             for (JsonNode item : importedRecords) {
                 record(item);
-                if (item.path("revision").asLong(-1) < 1 || !ids.add(item.path("recordId").asText()))
+                positiveRevision(item.path("revision"));
+                if (!ids.add(item.path("recordId").asText()))
                     throw new IllegalArgumentException();
             }
         } catch (RuntimeException ex) { return ResponseEntity.badRequest().build(); }

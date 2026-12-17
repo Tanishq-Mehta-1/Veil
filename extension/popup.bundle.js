@@ -3150,21 +3150,22 @@
       }
       async function loadRecords() {
         if (!vaultKey) return;
-        openRecords = [];
-        renderRecords();
-        renderMatches();
+        const key = vaultKey;
+        const settings = vaultSettings;
+        if (!settings) return;
         const response = await apiRequest("/vault/records");
         if (!response.ok) throw new Error("Could not load records (HTTP " + response.status + ").");
         const data = await response.json();
-        if (!vaultKey) return;
+        if (vaultKey !== key || vaultSettings?.vaultId !== settings.vaultId) return;
         if (!Array.isArray(data)) throw new Error("Invalid record list.");
         const decoded = data.map((item) => {
           if (!isStoredRecord(item)) throw new Error("Invalid encrypted record.");
-          const entry = JSON.parse(decryptRecordV2(vaultSettings, vaultKey, item));
+          const entry = JSON.parse(decryptRecordV2(settings, key, item));
           if (!isVaultEntry(entry)) throw new Error("Invalid decrypted record.");
           entryOrigin(entry.url);
           return { recordId: item.recordId, revision: item.revision, entry };
         });
+        if (vaultKey !== key || vaultSettings?.vaultId !== settings.vaultId) return;
         openRecords = decoded;
         renderRecords();
         await refreshDemoContext();
@@ -3369,6 +3370,7 @@
           await loadVaultSettings();
         } catch (error) {
           if (!settingsLoaded) {
+            await session.clearAll();
             bearerToken = null;
             apiDeadline = null;
             scheduleApiTimer();
@@ -3436,6 +3438,7 @@
             settingsLoaded = false;
             authError(error instanceof Error ? error.message : "Could not restore session.");
           }
+          await session.clearAll();
         } finally {
           restoringSession = false;
           renderVaultState();

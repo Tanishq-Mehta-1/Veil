@@ -33,6 +33,32 @@ class VaultApiTests {
     }
 
     @Test
+    void rejectsNonIntegerVaultFieldsBeforeDatabaseAccess() throws Exception {
+        JdbcClient jdbc = mock(JdbcClient.class);
+        var mvc = MockMvcBuilders.standaloneSetup(new VaultApi(jdbc, new ObjectMapper())).build();
+        for (String malformed : java.util.List.of(
+                header().replace("\"formatVersion\":2", "\"formatVersion\":2.5"),
+                header().replace("\"revision\":1", "\"revision\":1.5"),
+                header().replace("\"iterations\":2", "\"iterations\":2.5"))) {
+            mvc.perform(post("/api/vault").principal(ApiTestSupport.accountPrincipal(17L))
+                    .contentType("application/json").content(malformed)).andExpect(status().isBadRequest());
+        }
+        mvc.perform(post("/api/vault/records").param("vaultId", b64(16))
+                .principal(ApiTestSupport.accountPrincipal(17L)).contentType("application/json")
+                .content(record().replace("\"formatVersion\":2", "\"formatVersion\":2.5")))
+                .andExpect(status().isBadRequest());
+        String snapshot = "{\"snapshotVersion\":1,\"header\":" + header() + ",\"records\":[]}";
+        mvc.perform(post("/api/vault/restore").param("expectedRevision", "0")
+                .principal(ApiTestSupport.accountPrincipal(17L)).contentType("application/json")
+                .content(snapshot.replace("\"snapshotVersion\":1", "\"snapshotVersion\":1.5")))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/vault/restore").param("expectedRevision", "0")
+                .principal(ApiTestSupport.accountPrincipal(17L)).contentType("application/json").content("null"))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
     void validatesHeaderAndScopesCreationToPrincipal() throws Exception {
         JdbcClient jdbc = mock(JdbcClient.class);
         JdbcClient.StatementSpec statement = mock(JdbcClient.StatementSpec.class);
