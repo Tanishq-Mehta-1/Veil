@@ -40,7 +40,7 @@ jobs:
       - name: Build and test backend
         working-directory: backend
         run: ./mvnw --batch-mode verify
-      - name: Check live API and account isolation
+      - name: Check live v2 vault API and account isolation
         run: |
           (cd "$RUNNER_TEMP" && java -jar "$GITHUB_WORKSPACE/backend/target/Veil-0.0.1-SNAPSHOT.jar" \
             --spring.config.import=optional:file:/tmp/veil-ci-no-env.properties) \
@@ -83,4 +83,9 @@ jobs:
         working-directory: extension
         run: npm run build
       - name: Check committed extension bundles
-        run: git diff --exit-code -- extension/popup.bundle.js extension/session-worker.bundle.js
+        run: git diff --exit-code -- extension/popup.bundle.js extension/restore.bundle.js extension/session-worker.bundle.js
+      - name: Check hosted extension manifest
+        working-directory: extension
+        run: |
+          npm run build:hosted -- --api-origin=https://api.synthetic.test
+          node -e "const m=require('./dist/hosted/manifest.json'); if (m.host_permissions.length !== 1 || m.host_permissions[0] !== 'https://api.synthetic.test/*') process.exit(1)"
