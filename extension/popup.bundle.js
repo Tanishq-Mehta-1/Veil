@@ -734,6 +734,11 @@
       throw new RangeError(atitle2(title) + "expected fewer than 2^29 bytes");
     return length;
   }
+  function abool2(value, title = "") {
+    if (typeof value !== "boolean")
+      throw new TypeError(atitle2(title) + "expected boolean, got type=" + typeof value);
+    return value;
+  }
   function abytes2(value, length, title = "") {
     if (isBytes2(value) && (length === void 0 || value.length === length))
       return value;
@@ -749,6 +754,16 @@
   }
   function copyBytes2(bytes) {
     return Uint8Array.from(abytes2(bytes));
+  }
+  function ahash(h) {
+    if (typeof h !== "function" || typeof h.create !== "function")
+      throw new TypeError("expected hash wrapped by utils.createHasher");
+    if (Object.prototype.hasOwnProperty.call(h, "tupleMode") && h.tupleMode)
+      throw new TypeError("expected a byte-stream hash");
+    anumber2(h.outputLen);
+    anumber2(h.blockLen);
+    if (h.outputLen < 1 || h.blockLen < 1)
+      throw new Error("hash blockLen / outputLen must be >= 1");
   }
   function aexists(instance, checkFinished = true) {
     if (checkFinished !== true && checkFinished !== false)
@@ -775,6 +790,9 @@
     for (let i = 0; i < arrays.length; i++) {
       arrays[i].fill(0);
     }
+  }
+  function createView(arr) {
+    return new DataView(arr.buffer, arr.byteOffset, arr.byteLength);
   }
   function byteSwap2(word) {
     return word << 24 & 4278190080 | word << 8 & 16711680 | word >>> 8 & 65280 | word >>> 24 & 255;
@@ -836,6 +854,42 @@
     }
     return merged;
   }
+  function _hashOnce(hash, message) {
+    try {
+      _checkOutputLength(hash.outputLen);
+      return hash.update(message).digest();
+    } catch (error) {
+      hash.destroy();
+      throw error;
+    }
+  }
+  function _digestOutput(hash) {
+    let out;
+    try {
+      out = new Uint8Array(_checkOutputLength(hash.outputLen));
+      hash.digestInto(out);
+      return out;
+    } catch (error) {
+      if (out)
+        clean2(out);
+      hash.destroy();
+      throw error;
+    }
+  }
+  function _wrapShortHash(stateful, maxLen, direct, onlyDefaultOpts = false) {
+    const U8_PROTOTYPE = Uint8Array.prototype;
+    const GET_PROTOTYPE = Object.getPrototypeOf;
+    const IS_VIEW = ArrayBuffer.isView;
+    const HAS_OWN = Object.prototype.hasOwnProperty;
+    const GET_TAG = Object.getOwnPropertyDescriptor(GET_PROTOTYPE(U8_PROTOTYPE), Symbol.toStringTag).get;
+    const oneShot = (msg, opts) => (
+      // These intrinsic checks cannot invoke input-controlled code: Proxies fail isView before
+      // getPrototypeOf, while subclasses, Buffer, cross-realm views, and forged metadata stay on the
+      // stateful path. Passing all checks guarantees a plain Uint8Array, so abytes(msg) is skipped.
+      onlyDefaultOpts && opts !== void 0 || !IS_VIEW(msg) || GET_PROTOTYPE(msg) !== U8_PROTOTYPE || GET_TAG.call(msg) !== "Uint8Array" || HAS_OWN.call(msg, "length") || HAS_OWN.call(msg, "buffer") || HAS_OWN.call(msg, "byteOffset") || HAS_OWN.call(msg, "byteLength") || msg.length > maxLen ? stateful(msg, opts) : direct(msg, msg.length)
+    );
+    return Object.freeze(Object.assign(oneShot, stateful));
+  }
   function _initHasher(hashC, hashCons, info) {
     const tmp = hashCons(void 0);
     hashC.outputLen = tmp.outputLen;
@@ -867,7 +921,7 @@
       throw new RangeError(`"bytesLength" expected <= 65536, got ${bytesLength}`);
     return cr.getRandomValues(new Uint8Array(bytesLength));
   }
-  var atitle2, hasOwn, aobject, aopts, isLE2, swap8IfBE, swap32IfBE2;
+  var atitle2, hasOwn, aobject, aopts, isLE2, swap8IfBE, swap32IfBE2, oidNist;
   var init_utils2 = __esm({
     "node_modules/@noble/hashes/utils.js"() {
       atitle2 = (title) => title ? `"${title}" ` : "";
@@ -886,6 +940,11 @@
       isLE2 = /* @__PURE__ */ (() => new Uint8Array(new Uint32Array([287454020]).buffer)[0] === 68)();
       swap8IfBE = isLE2 ? (n) => n : (n) => byteSwap2(n) >>> 0;
       swap32IfBE2 = isLE2 ? (u) => u : byteSwap322;
+      oidNist = (suffix) => ({
+        // Current NIST hashAlgs suffixes used here fit in one DER subidentifier octet.
+        // Larger suffix values would need base-128 OID encoding and a different length byte.
+        oid: Uint8Array.from([6, 9, 96, 134, 72, 1, 101, 3, 4, 2, suffix])
+      });
     }
   });
 
@@ -900,6 +959,169 @@
           t[i] = parseInt(hex[i % 160], 16);
         return t;
       })();
+    }
+  });
+
+  // node_modules/@noble/hashes/_u64.js
+  function setU64FromNum(view, byteOffset, n, isLE3) {
+    const h = fromNumH(n);
+    const l = fromNumL(n);
+    view.setUint32(byteOffset, isLE3 ? l : h, isLE3);
+    view.setUint32(byteOffset + 4, isLE3 ? h : l, isLE3);
+  }
+  var fromNumH, fromNumL;
+  var init_u64 = __esm({
+    "node_modules/@noble/hashes/_u64.js"() {
+      fromNumH = (n) => n / 2 ** 32 | 0;
+      fromNumL = (n) => n >>> 0;
+    }
+  });
+
+  // node_modules/@noble/hashes/_md.js
+  function _primeRoots(out, fn, check) {
+    let h = 0;
+    for (let p = 2, i = 0; i < out.length; p++) {
+      let d = 2;
+      while (p % d)
+        d++;
+      if (d === p) {
+        const w = fn(p) % 1 * 2 ** 32 | 0;
+        out[i++] = w;
+        h = (h << 5) - h + w | 0;
+      }
+    }
+    if (h !== check)
+      throw new Error("invalid SHA2 constants");
+    return out;
+  }
+  var HashMD, SHA256_IV;
+  var init_md = __esm({
+    "node_modules/@noble/hashes/_md.js"() {
+      init_u64();
+      init_utils2();
+      HashMD = class {
+        blockLen;
+        outputLen;
+        canXOF = false;
+        padOffset;
+        isLE;
+        // For partial updates less than block size
+        buffer;
+        view;
+        finished = false;
+        length = 0;
+        pos = 0;
+        destroyed = false;
+        constructor(blockLen, outputLen, padOffset, isLE3) {
+          anumber2(blockLen, "blockLen");
+          anumber2(outputLen, "outputLen");
+          anumber2(padOffset, "padOffset");
+          abool2(isLE3, "isLE");
+          this.blockLen = blockLen;
+          this.outputLen = outputLen;
+          this.padOffset = padOffset;
+          this.isLE = isLE3;
+          this.buffer = new Uint8Array(blockLen);
+          this.view = createView(this.buffer);
+        }
+        update(data) {
+          aexists(this);
+          abytes2(data);
+          const { view, buffer, blockLen } = this;
+          const len = data.length;
+          let processed = false;
+          for (let pos = 0; pos < len; ) {
+            const take = Math.min(blockLen - this.pos, len - pos);
+            if (take === blockLen) {
+              if (len - pos < 2 * blockLen && data.byteLength - pos >= blockLen) {
+                buffer.set(len === blockLen ? data : data.subarray(pos, pos + blockLen));
+                this.process(view, 0);
+                buffer.fill(0);
+                pos += blockLen;
+                processed = true;
+                continue;
+              }
+              const dataView = createView(data);
+              for (; blockLen <= len - pos; pos += blockLen)
+                this.process(dataView, pos);
+              processed = true;
+              continue;
+            }
+            buffer.set(pos === 0 && take === len ? data : data.subarray(pos, pos + take), this.pos);
+            this.pos += take;
+            pos += take;
+            if (this.pos === blockLen) {
+              this.process(view, 0);
+              this.pos = 0;
+              processed = true;
+            }
+          }
+          this.length += data.length;
+          if (processed)
+            this.roundClean();
+          return this;
+        }
+        digestInto(out) {
+          aexists(this);
+          aoutput(out, this);
+          this.finished = true;
+          const { buffer, view, blockLen, isLE: isLE3 } = this;
+          let { pos } = this;
+          buffer[pos++] = 128;
+          buffer.fill(0, pos);
+          if (this.padOffset > blockLen - pos) {
+            this.process(view, 0);
+            buffer.fill(0);
+          }
+          setU64FromNum(view, blockLen - 8, this.length * 8, isLE3);
+          this.process(view, 0);
+          this.roundClean();
+          const len = this.outputLen;
+          const outLen = len / 4;
+          const state = this.get();
+          if (len % 4 || outLen > state.length)
+            throw new Error("invalid outputLen");
+          for (let i = 0, p = 0; i < outLen; i++, p += 4) {
+            const w = state[i];
+            if (isLE3) {
+              out[p] = w;
+              out[p + 1] = w >>> 8;
+              out[p + 2] = w >>> 16;
+              out[p + 3] = w >>> 24;
+            } else {
+              out[p] = w >>> 24;
+              out[p + 1] = w >>> 16;
+              out[p + 2] = w >>> 8;
+              out[p + 3] = w;
+            }
+          }
+        }
+        digest() {
+          const { buffer, outputLen } = this;
+          this.digestInto(buffer);
+          const res = buffer.slice(0, outputLen);
+          this.destroy();
+          return res;
+        }
+        _cloneIntoMeta(to) {
+          const { buffer, length, finished, destroyed, pos } = this;
+          to.destroyed = destroyed;
+          to.finished = finished;
+          to.length = length;
+          to.pos = pos;
+          if (pos)
+            to.buffer.set(buffer);
+          return to;
+        }
+        clone() {
+          return this._cloneInto();
+        }
+      };
+      SHA256_IV = /* @__PURE__ */ _primeRoots(
+        /* @__PURE__ */ new Uint32Array(8),
+        Math.sqrt,
+        -1516613119
+      );
     }
   });
 
@@ -1975,88 +2197,497 @@
     }
   });
 
-  // vault-crypto.ts
-  async function deriveVaultKey(passphrase, salt) {
-    if (salt.length != 16) {
-      throw new Error("invalid salt length");
+  // node_modules/@noble/hashes/hmac.js
+  var _HMAC, hmac;
+  var init_hmac = __esm({
+    "node_modules/@noble/hashes/hmac.js"() {
+      init_utils2();
+      _HMAC = class {
+        oHash;
+        iHash;
+        blockLen;
+        outputLen;
+        canXOF = false;
+        finished = false;
+        destroyed = false;
+        constructor(hash, key) {
+          ahash(hash);
+          abytes2(key, void 0, "key");
+          this.iHash = hash.create();
+          if (typeof this.iHash.update !== "function")
+            throw new Error("expected Hash instance");
+          this.blockLen = this.iHash.blockLen;
+          this.outputLen = this.iHash.outputLen;
+          const blockLen = this.blockLen;
+          const pad = new Uint8Array(blockLen);
+          let hashedKey;
+          let oHash;
+          try {
+            if (key.length > blockLen) {
+              const keyHash = hash.create();
+              try {
+                hashedKey = new Uint8Array(_checkOutputLength(keyHash.outputLen));
+                keyHash.update(key).digestInto(hashedKey);
+              } finally {
+                keyHash.destroy();
+              }
+            }
+            pad.set(hashedKey ?? key);
+            for (let i = 0; i < pad.length; i++)
+              pad[i] ^= 54;
+            this.iHash.update(pad);
+            this.oHash = oHash = hash.create();
+            for (let i = 0; i < pad.length; i++)
+              pad[i] ^= 54 ^ 92;
+            oHash.update(pad);
+          } catch (error) {
+            this.iHash.destroy();
+            oHash?.destroy();
+            throw error;
+          } finally {
+            clean2(pad);
+            if (hashedKey)
+              clean2(hashedKey);
+          }
+        }
+        update(buf) {
+          aexists(this);
+          this.iHash.update(buf);
+          return this;
+        }
+        digestInto(out) {
+          aexists(this);
+          aoutput(out, this);
+          this.finished = true;
+          const buf = out.subarray(0, this.outputLen);
+          this.iHash.digestInto(buf);
+          this.oHash.update(buf);
+          this.oHash.digestInto(buf);
+          this.destroy();
+        }
+        digest() {
+          aexists(this);
+          return _digestOutput(this);
+        }
+        _cloneInto(to) {
+          const existing = to;
+          to ||= Object.create(Object.getPrototypeOf(this), {});
+          const { oHash, iHash, finished, destroyed, blockLen, outputLen, canXOF } = this;
+          to = to;
+          to.finished = finished;
+          to.destroyed = destroyed;
+          to.blockLen = blockLen;
+          to.outputLen = outputLen;
+          to.canXOF = canXOF;
+          to.oHash = oHash._cloneInto(existing?.oHash);
+          to.iHash = iHash._cloneInto(existing?.iHash);
+          return to;
+        }
+        clone() {
+          return this._cloneInto();
+        }
+        destroy() {
+          this.destroyed = true;
+          this.oHash.destroy();
+          this.iHash.destroy();
+        }
+      };
+      hmac = /* @__PURE__ */ (() => {
+        const hmac_ = ((hash, key, message) => _hashOnce(new _HMAC(hash, key), message));
+        hmac_.create = (hash, key) => new _HMAC(hash, key);
+        return hmac_;
+      })();
     }
-    const option = {
-      t: 2,
-      p: 1,
-      dkLen: 32,
-      version: 19,
-      m: 19456
-    };
-    const key = await argon2idAsync(passphrase, salt, option);
-    return key;
-  }
-  function generateVaultSalt() {
-    return randomBytes2(16);
-  }
-  function encryptRecord(key, recordJson) {
-    if (key.length != 32) {
-      throw new Error("invalid key length");
+  });
+
+  // node_modules/@noble/hashes/hkdf.js
+  function expand(hash, prk, info, length = 32, _recycled) {
+    ahash(hash);
+    anumber2(length, "length");
+    abytes2(prk, void 0, "prk");
+    const olen = hash.outputLen;
+    if (prk.length < olen)
+      throw new Error('"prk" must be at least HashLen octets');
+    if (length > 255 * olen)
+      throw new Error("Length must be <= 255*HashLen");
+    const blocks = Math.ceil(length / olen);
+    if (info === void 0)
+      info = EMPTY_BUFFER;
+    else
+      abytes2(info, void 0, "info");
+    if (!blocks) {
+      if (_recycled)
+        clean2(prk);
+      return new Uint8Array();
     }
-    const nonce = randomBytes2(24);
-    const recordBytes = new TextEncoder().encode(recordJson);
-    const ciphertext = xchacha20poly1305(key, nonce).encrypt(recordBytes);
-    return { nonce, ciphertext };
-  }
-  function decryptRecord(key, nonce, ciphertext) {
-    if (key.length != 32 || nonce.length != 24) {
-      throw new Error("invalid key or nonce length");
+    const okm = _recycled && blocks === 1 ? prk : new Uint8Array(blocks * olen);
+    const { iHash, oHash } = hmac.create(hash, prk);
+    const T = _recycled ? prk : new Uint8Array(olen);
+    const worker = blocks > 1 ? _recycled?.iHash || hash.create() : void 0;
+    for (let counter = 0; counter < blocks - 1; counter++) {
+      HKDF_COUNTER[0] = counter + 1;
+      const iWork = iHash._cloneInto(worker);
+      if (counter)
+        iWork.update(T);
+      iWork.update(info).update(HKDF_COUNTER).digestInto(T);
+      oHash._cloneInto(worker).update(T).digestInto(T);
+      okm.set(T, olen * counter);
     }
-    const recordBytes = xchacha20poly1305(key, nonce).decrypt(ciphertext);
-    return new TextDecoder().decode(recordBytes);
+    HKDF_COUNTER[0] = blocks;
+    if (blocks > 1)
+      iHash.update(T);
+    iHash.update(info).update(HKDF_COUNTER).digestInto(T);
+    oHash.update(T).digestInto(T);
+    okm.set(T, olen * (blocks - 1));
+    iHash.destroy();
+    oHash.destroy();
+    worker?.destroy();
+    if (T !== okm)
+      clean2(T);
+    clean2(HKDF_COUNTER);
+    if (length === okm.length)
+      return okm;
+    const res = okm.slice(0, length);
+    clean2(okm);
+    return res;
   }
-  function bytesToBase64(bytes) {
-    var str = "";
-    for (const byte of bytes) {
-      str += String.fromCharCode(byte);
+  var HKDF_COUNTER, EMPTY_BUFFER, hkdf;
+  var init_hkdf = __esm({
+    "node_modules/@noble/hashes/hkdf.js"() {
+      init_hmac();
+      init_utils2();
+      HKDF_COUNTER = /* @__PURE__ */ Uint8Array.of(0);
+      EMPTY_BUFFER = /* @__PURE__ */ Uint8Array.of();
+      hkdf = (hash, ikm, salt, info, length) => {
+        ahash(hash);
+        anumber2(length, "length");
+        if (salt === void 0)
+          salt = new Uint8Array(hash.outputLen);
+        const HMAC = hmac.create(hash, salt).update(ikm);
+        return expand(hash, HMAC.digest(), info, length, HMAC);
+      };
     }
-    return btoa(str);
+  });
+
+  // node_modules/@noble/hashes/sha2.js
+  function setBig32(out, pos, word) {
+    out[pos] = word >>> 24;
+    out[pos + 1] = word >>> 16;
+    out[pos + 2] = word >>> 8;
+    out[pos + 3] = word;
   }
-  function base64ToBytes(str) {
-    const binStr = atob(str);
-    var arr = new Uint8Array(binStr.length);
-    for (var i = 0; i < binStr.length; i++) {
-      arr[i] = binStr.charCodeAt(i);
-    }
-    return arr;
-  }
-  function encryptRecordEnvelope(key, recordJson) {
-    var details = encryptRecord(key, recordJson);
-    return { "ciphertextBase64": bytesToBase64(details.ciphertext), "nonceBase64": bytesToBase64(details.nonce), "formatVersion": 1 };
-  }
-  function decryptRecordEnvelope(key, envelope) {
-    if (envelope.formatVersion !== 1) {
-      throw new Error("invalid format version");
-    }
-    return decryptRecord(key, base64ToBytes(envelope.nonceBase64), base64ToBytes(envelope.ciphertextBase64));
-  }
-  function encryptVerifierEnvelope(key) {
-    return encryptRecordEnvelope(key, VERIFIER_TEXT);
-  }
-  async function unlockVaultKey(passphrase, salt, verifier) {
-    const key = await deriveVaultKey(passphrase, salt);
-    try {
-      if (decryptRecordEnvelope(key, verifier) !== VERIFIER_TEXT) {
-        throw new Error("Verifier mismatch.");
+  function sha256Compress(S, W) {
+    let A = S[0], B = S[1], C = S[2], D = S[3], E = S[4], F = S[5], G = S[6], H = S[7];
+    let T1 = 0, T2 = 0;
+    for (let i = 0; i < 64; i += 2) {
+      const j = i & 15;
+      let w0 = W[j];
+      if (i >= 16) {
+        const W15 = W[j + 1 & 15], W2 = W[j + 14 & 15];
+        w0 = (w0 + ((W15 >>> 7 | W15 << 25) ^ (W15 >>> 18 | W15 << 14) ^ W15 >>> 3) | 0) + (W[j + 9 & 15] + ((W2 >>> 17 | W2 << 15) ^ (W2 >>> 19 | W2 << 13) ^ W2 >>> 10) | 0) | 0;
+        W[j] = w0;
       }
-      return key;
+      T1 = ((H + SHA256_K[i] | 0) + w0 | 0) + (G ^ E & (F ^ G)) | 0;
+      T1 = T1 + ((E >>> 6 | E << 26) ^ (E >>> 11 | E << 21) ^ (E >>> 25 | E << 7)) | 0;
+      T2 = ((A >>> 2 | A << 30) ^ (A >>> 13 | A << 19) ^ (A >>> 22 | A << 10)) + (A & B ^ C & (A ^ B)) | 0;
+      H = G;
+      G = F;
+      F = E;
+      E = D + T1 | 0;
+      D = C;
+      C = B;
+      B = A;
+      A = T1 + T2 | 0;
+      const j1 = i + 1 & 15;
+      let w1 = W[j1];
+      if (i >= 16) {
+        const W15 = W[j1 + 1 & 15], W2 = W[j1 + 14 & 15];
+        w1 = (w1 + ((W15 >>> 7 | W15 << 25) ^ (W15 >>> 18 | W15 << 14) ^ W15 >>> 3) | 0) + (W[j1 + 9 & 15] + ((W2 >>> 17 | W2 << 15) ^ (W2 >>> 19 | W2 << 13) ^ W2 >>> 10) | 0) | 0;
+        W[j1] = w1;
+      }
+      T1 = ((H + SHA256_K[i + 1] | 0) + w1 | 0) + (G ^ E & (F ^ G)) | 0;
+      T1 = T1 + ((E >>> 6 | E << 26) ^ (E >>> 11 | E << 21) ^ (E >>> 25 | E << 7)) | 0;
+      T2 = ((A >>> 2 | A << 30) ^ (A >>> 13 | A << 19) ^ (A >>> 22 | A << 10)) + (A & B ^ C & (A ^ B)) | 0;
+      H = G;
+      G = F;
+      F = E;
+      E = D + T1 | 0;
+      D = C;
+      C = B;
+      B = A;
+      A = T1 + T2 | 0;
+    }
+    S[0] = A + S[0] | 0;
+    S[1] = B + S[1] | 0;
+    S[2] = C + S[2] | 0;
+    S[3] = D + S[3] | 0;
+    S[4] = E + S[4] | 0;
+    S[5] = F + S[5] | 0;
+    S[6] = G + S[6] | 0;
+    S[7] = H + S[7] | 0;
+  }
+  function sha256OneShotCore(input, len, IV, outputLen, W, S) {
+    S.set(IV);
+    for (let start = 0; ; start += 64) {
+      const blockLen = Math.min(64, Math.max(0, len - start));
+      let pos = 0;
+      for (; pos + 4 <= blockLen; pos += 4) {
+        const offset = start + pos;
+        W[pos >>> 2] = input[offset] << 24 | input[offset + 1] << 16 | input[offset + 2] << 8 | input[offset + 3];
+      }
+      for (let i = pos >>> 2; i < 16; i++)
+        W[i] = 0;
+      let word = 0;
+      let shift = 24;
+      for (; pos < blockLen; pos++, shift -= 8)
+        word |= input[start + pos] << shift;
+      if (len >= start && blockLen < 64)
+        W[pos >>> 2] = word | 128 << shift;
+      const last = len - start < 56;
+      if (last)
+        W[15] = len * 8;
+      sha256Compress(S, W);
+      if (last)
+        break;
+    }
+    const out = new Uint8Array(outputLen);
+    for (let pos = 0; pos < outputLen; pos += 4)
+      setBig32(out, pos, S[pos >>> 2]);
+    return out;
+  }
+  function sha256HashOneShot(input, len, IV, outputLen) {
+    const shared = !sha256OneShotBusy;
+    const W = shared ? SHA256_W : new Int32Array(16);
+    const S = shared ? SHA256_S : new Int32Array(8);
+    if (shared)
+      sha256OneShotBusy = true;
+    try {
+      return sha256OneShotCore(input, len, IV, outputLen, W, S);
+    } finally {
+      for (let i = 0; i < 16; i++)
+        W[i] = 0;
+      for (let i = 0; i < 8; i++)
+        S[i] = 0;
+      if (shared)
+        sha256OneShotBusy = false;
+    }
+  }
+  function sha256Wrap(stateful, IV) {
+    const outputLen = stateful.outputLen;
+    return _wrapShortHash(stateful, 119, (input, len) => sha256HashOneShot(input, len, IV, outputLen));
+  }
+  var SHA256_K, SHA256_W, sha256OneShotBusy, SHA256_S, SHA2_32B, _SHA256, sha256;
+  var init_sha2 = __esm({
+    "node_modules/@noble/hashes/sha2.js"() {
+      init_md();
+      init_utils2();
+      SHA256_K = /* @__PURE__ */ _primeRoots(
+        /* @__PURE__ */ new Int32Array(64),
+        Math.cbrt,
+        -366505483
+      );
+      SHA256_W = /* @__PURE__ */ new Int32Array(/* @__PURE__ */ new ArrayBuffer(64));
+      sha256OneShotBusy = false;
+      SHA256_S = /* @__PURE__ */ new Int32Array(8);
+      SHA2_32B = class extends HashMD {
+        // Chaining value in one Int32Array(8), updated in place by the shared sha256Compress().
+        S;
+        constructor(outputLen, IV) {
+          super(64, outputLen, 8, false);
+          const S = new Int32Array(8);
+          S.set(IV);
+          this.S = S;
+        }
+        get() {
+          return this.S;
+        }
+        _cloneInto(to) {
+          (to ||= new this.constructor()).S.set(this.S);
+          return this._cloneIntoMeta(to);
+        }
+        process(view, offset) {
+          for (let i = 0; i < 16; i++, offset += 4)
+            SHA256_W[i] = view.getInt32(offset, false);
+          sha256Compress(this.S, SHA256_W);
+        }
+        roundClean() {
+          for (let i = 0; i < 16; i++)
+            SHA256_W[i] = 0;
+        }
+        destroy() {
+          this.destroyed = true;
+          this.buffer.fill(0);
+          for (let i = 0; i < 8; i++)
+            this.S[i] = 0;
+        }
+      };
+      _SHA256 = class extends SHA2_32B {
+        constructor() {
+          super(32, SHA256_IV);
+        }
+      };
+      sha256 = /* @__PURE__ */ sha256Wrap(
+        /* @__PURE__ */ _createHasher(() => new _SHA256(), /* @__PURE__ */ oidNist(1)),
+        SHA256_IV
+      );
+    }
+  });
+
+  // vault-v2.ts
+  function encode(bytes) {
+    let binary = "";
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+  function decode(value, length, maxLength = 64 * 1024 + 16) {
+    if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value) || value.length > Math.ceil(maxLength * 4 / 3)) {
+      throw new Error("Invalid Base64url field.");
+    }
+    const binary = atob(value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - value.length % 4) % 4));
+    if (binary.length > maxLength) throw new Error("Field too large.");
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    if (encode(bytes) !== value || length !== void 0 && bytes.length !== length) throw new Error("Invalid field length or encoding.");
+    return bytes;
+  }
+  function context(label, vaultId, recordId) {
+    const prefix = utf8.encode(label);
+    const result = new Uint8Array(prefix.length + vaultId.length + (recordId?.length ?? 0));
+    result.set(prefix);
+    result.set(vaultId, prefix.length);
+    if (recordId) result.set(recordId, prefix.length + vaultId.length);
+    return result;
+  }
+  function seal(key, plaintext, aad) {
+    if (key.length !== 32) throw new Error("Invalid key length.");
+    const nonce = randomBytes2(24);
+    return { nonce: encode(nonce), ciphertext: encode(xchacha20poly1305(key, nonce, aad).encrypt(plaintext)) };
+  }
+  function open(key, nonce, ciphertext, aad, maxPlaintext = 32) {
+    const encrypted = decode(ciphertext, void 0, maxPlaintext + 16);
+    if (encrypted.length < 16) throw new Error("Invalid ciphertext.");
+    return xchacha20poly1305(key, decode(nonce, 24), aad).decrypt(encrypted);
+  }
+  function validateHeader(header) {
+    if (header?.formatVersion !== 2 || !Number.isSafeInteger(header.revision) || header.revision < 1) throw new Error("Unsupported vault header.");
+    const vaultId = decode(header.vaultId, 16);
+    const pass = header.passphraseWrap;
+    const recovery = header.recoveryWrap;
+    if (!pass || pass.algorithm !== "xchacha20poly1305" || pass.kdf !== "argon2id-v19" || pass.memoryKiB !== KDF.memoryKiB || pass.iterations !== KDF.iterations || pass.parallelism !== KDF.parallelism || !recovery || recovery.algorithm !== "xchacha20poly1305" || recovery.kdf !== "hkdf-sha256") {
+      throw new Error("Unsupported vault wrapper.");
+    }
+    decode(pass.salt, 16);
+    decode(pass.nonce, 24);
+    decode(pass.ciphertext, 48);
+    decode(recovery.salt, 32);
+    decode(recovery.nonce, 24);
+    decode(recovery.ciphertext, 48);
+    return vaultId;
+  }
+  async function passphraseKey(passphrase, salt) {
+    if (!passphrase) throw new Error("Vault passphrase required.");
+    return argon2idAsync(passphrase, salt, { m: KDF.memoryKiB, t: KDF.iterations, p: KDF.parallelism, dkLen: 32, version: 19 });
+  }
+  function recoveryKey(secret, salt) {
+    return hkdf(sha256, secret, salt, utf8.encode("veil:v2:recovery-wrap"), 32);
+  }
+  async function makePassphraseWrap(passphrase, dek, vaultId) {
+    const salt = randomBytes2(16);
+    const key = await passphraseKey(passphrase, salt);
+    try {
+      const wrapped = seal(key, dek, context("veil:v2:wrap:passphrase:", vaultId));
+      if (!open(key, wrapped.nonce, wrapped.ciphertext, context("veil:v2:wrap:passphrase:", vaultId)).every((byte, i) => byte === dek[i])) {
+        throw new Error("Passphrase wrapper verification failed.");
+      }
+      return { algorithm: "xchacha20poly1305", kdf: "argon2id-v19", ...KDF, salt: encode(salt), ...wrapped };
+    } finally {
+      key.fill(0);
+    }
+  }
+  async function createVaultV2(passphrase) {
+    const key = randomBytes2(32);
+    const vaultId = randomBytes2(16);
+    const secret = randomBytes2(32);
+    try {
+      const passphraseWrap = await makePassphraseWrap(passphrase, key, vaultId);
+      const salt = randomBytes2(32);
+      const recoveryKek = recoveryKey(secret, salt);
+      let recoveryWrap;
+      try {
+        const wrapped = seal(recoveryKek, key, context("veil:v2:wrap:recovery:", vaultId));
+        if (!open(recoveryKek, wrapped.nonce, wrapped.ciphertext, context("veil:v2:wrap:recovery:", vaultId)).every((byte, i) => byte === key[i])) {
+          throw new Error("Recovery wrapper verification failed.");
+        }
+        recoveryWrap = { algorithm: "xchacha20poly1305", kdf: "hkdf-sha256", salt: encode(salt), ...wrapped };
+      } finally {
+        recoveryKek.fill(0);
+      }
+      const header = { formatVersion: 2, vaultId: encode(vaultId), revision: 1, passphraseWrap, recoveryWrap };
+      return { header, recoveryCode: encode(secret), key };
     } catch (error) {
       key.fill(0);
       throw error;
+    } finally {
+      secret.fill(0);
     }
   }
-  var VERIFIER_TEXT;
-  var init_vault_crypto = __esm({
-    "vault-crypto.ts"() {
+  async function unlockWithPassphraseV2(header, passphrase) {
+    const vaultId = validateHeader(header);
+    const wrap = header.passphraseWrap;
+    const kek = await passphraseKey(passphrase, decode(wrap.salt, 16));
+    try {
+      return open(kek, wrap.nonce, wrap.ciphertext, context("veil:v2:wrap:passphrase:", vaultId));
+    } finally {
+      kek.fill(0);
+    }
+  }
+  function unlockWithRecoveryV2(header, recoveryCode) {
+    const vaultId = validateHeader(header);
+    const secret = decode(recoveryCode, 32);
+    const wrap = header.recoveryWrap;
+    const kek = recoveryKey(secret, decode(wrap.salt, 32));
+    try {
+      return open(kek, wrap.nonce, wrap.ciphertext, context("veil:v2:wrap:recovery:", vaultId));
+    } finally {
+      secret.fill(0);
+      kek.fill(0);
+    }
+  }
+  async function resetPassphraseV2(header, recoveryCode, newPassphrase) {
+    const vaultId = validateHeader(header);
+    const key = unlockWithRecoveryV2(header, recoveryCode);
+    try {
+      const passphraseWrap = await makePassphraseWrap(newPassphrase, key, vaultId);
+      return { ...header, passphraseWrap };
+    } finally {
+      key.fill(0);
+    }
+  }
+  function encryptRecordV2(header, key, recordJson, recordId) {
+    const vaultId = validateHeader(header);
+    const id = recordId ? decode(recordId, 16) : randomBytes2(16);
+    const plaintext = utf8.encode(recordJson);
+    if (plaintext.length > MAX_RECORD_BYTES) throw new Error("Record too large.");
+    const wrapped = seal(key, plaintext, context("veil:v2:record:", vaultId, id));
+    return { formatVersion: 2, recordId: encode(id), ...wrapped };
+  }
+  function decryptRecordV2(header, key, record) {
+    const vaultId = validateHeader(header);
+    if (record?.formatVersion !== 2 || key.length !== 32) throw new Error("Unsupported record envelope.");
+    const plaintext = open(key, record.nonce, record.ciphertext, context("veil:v2:record:", vaultId, decode(record.recordId, 16)), MAX_RECORD_BYTES);
+    return new TextDecoder("utf-8", { fatal: true }).decode(plaintext);
+  }
+  var utf8, KDF, MAX_RECORD_BYTES;
+  var init_vault_v2 = __esm({
+    "vault-v2.ts"() {
       "use strict";
       init_chacha();
       init_argon2();
+      init_hkdf();
+      init_sha2();
       init_utils2();
-      VERIFIER_TEXT = "this is a verifier message";
+      utf8 = new TextEncoder();
+      KDF = { memoryKiB: 19456, iterations: 2, parallelism: 1 };
+      MAX_RECORD_BYTES = 64 * 1024;
     }
   });
 
@@ -2281,28 +2912,35 @@
     }
   });
 
+  // api-config.ts
+  var API_BASE_URL, LOCAL_DEMO;
+  var init_api_config = __esm({
+    "api-config.ts"() {
+      "use strict";
+      API_BASE_URL = "http://localhost:8080/api";
+      LOCAL_DEMO = true;
+    }
+  });
+
   // popup.ts
   var require_popup = __commonJS({
     "popup.ts"() {
-      init_vault_crypto();
+      init_vault_v2();
       init_demo_form();
       init_auth_flow();
       init_session_state();
       init_vault_workflow();
-      var API_BASE_URL = "http://localhost:8080/api";
+      init_api_config();
       var DEMO_URL = "http://localhost:8080/demo-login.html";
       var session = new SessionState(chrome.storage.session, chrome.alarms);
-      var KDF_PARAMETERS = {
-        kdfAlgorithm: "argon2id-v19",
-        kdfOpslimit: 2,
-        kdfMemlimitBytes: 19922944
-      };
       var bearerToken = null;
       var vaultKey = null;
       var vaultSettings = null;
       var settingsLoaded = false;
       var openRecords = [];
       var editingId = null;
+      var pendingRecoveryCode = null;
+      var recoveryUnlockCode = null;
       var activeDemoTabId = null;
       var idleTimer = null;
       var authMode = "login";
@@ -2328,13 +2966,13 @@
       }
       function isVaultSettings(value) {
         if (typeof value !== "object" || value === null) return false;
-        const s = value;
-        return s.kdfAlgorithm === KDF_PARAMETERS.kdfAlgorithm && typeof s.kdfSaltBase64 === "string" && s.kdfOpslimit === KDF_PARAMETERS.kdfOpslimit && s.kdfMemlimitBytes === KDF_PARAMETERS.kdfMemlimitBytes && typeof s.verifierCiphertextBase64 === "string" && typeof s.verifierNonceBase64 === "string" && s.verifierFormatVersion === 1;
+        const v = value;
+        return v.formatVersion === 2 && typeof v.vaultId === "string" && Number.isSafeInteger(v.revision) && typeof v.passphraseWrap === "object" && typeof v.recoveryWrap === "object";
       }
       function isStoredRecord(value) {
         if (typeof value !== "object" || value === null) return false;
         const r = value;
-        return Number.isSafeInteger(r.recordId) && r.recordId > 0 && typeof r.ciphertextBase64 === "string" && typeof r.nonceBase64 === "string" && r.formatVersion === 1;
+        return r.formatVersion === 2 && typeof r.recordId === "string" && typeof r.nonce === "string" && typeof r.ciphertext === "string" && Number.isSafeInteger(r.revision);
       }
       function isVaultEntry(value) {
         if (typeof value !== "object" || value === null) return false;
@@ -2396,6 +3034,9 @@
         const cleared = clearVaultMemory(vaultKey, openRecords);
         vaultKey = cleared.key;
         openRecords = cleared.entries;
+        pendingRecoveryCode = null;
+        recoveryUnlockCode = null;
+        element(".recovery-output").textContent = "";
         activeDemoTabId = null;
         clearEditor();
         renderRecords();
@@ -2410,10 +3051,15 @@
         show(".sign-out", signedIn);
         show(".vault-view", signedIn || restoringSession);
         show(".vault-loading", restoringSession || signedIn && !settingsLoaded);
+        show(".transfer-panel", signedIn && settingsLoaded);
         show(".vault-gate", signedIn && settingsLoaded && !unlocked);
         show(".create-vault", signedIn && settingsLoaded && !vaultSettings);
         show(".unlock-vault", signedIn && settingsLoaded && Boolean(vaultSettings) && !unlocked);
+        show(".recover-vault", signedIn && settingsLoaded && Boolean(vaultSettings) && !unlocked);
+        show(".recovery-display", Boolean(pendingRecoveryCode));
+        show(".reset-passphrase", unlocked && Boolean(recoveryUnlockCode));
         show(".unlocked-vault", unlocked);
+        show(".demo-panel", unlocked && LOCAL_DEMO);
       }
       function switchAuthMode(mode) {
         authMode = mode;
@@ -2507,24 +3153,24 @@
         openRecords = [];
         renderRecords();
         renderMatches();
-        const response = await apiRequest("/records");
+        const response = await apiRequest("/vault/records");
         if (!response.ok) throw new Error("Could not load records (HTTP " + response.status + ").");
         const data = await response.json();
         if (!vaultKey) return;
         if (!Array.isArray(data)) throw new Error("Invalid record list.");
         const decoded = data.map((item) => {
           if (!isStoredRecord(item)) throw new Error("Invalid encrypted record.");
-          const entry = JSON.parse(decryptRecordEnvelope(vaultKey, item));
+          const entry = JSON.parse(decryptRecordV2(vaultSettings, vaultKey, item));
           if (!isVaultEntry(entry)) throw new Error("Invalid decrypted record.");
           entryOrigin(entry.url);
-          return { recordId: item.recordId, entry };
+          return { recordId: item.recordId, revision: item.revision, entry };
         });
         openRecords = decoded;
         renderRecords();
         await refreshDemoContext();
       }
       async function loadVaultSettings() {
-        const response = await apiRequest("/vault-settings");
+        const response = await apiRequest("/vault");
         if (response.status === 404) {
           vaultSettings = null;
           settingsLoaded = true;
@@ -2540,53 +3186,80 @@
         renderVaultState();
         status(".vault-status", "");
       }
+      function downloadSnapshot(snapshot, filename) {
+        const url = URL.createObjectURL(new Blob([JSON.stringify(snapshot)], { type: "application/json" }));
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = filename;
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 6e4);
+      }
+      async function exportVault() {
+        try {
+          const response = await apiRequest("/vault/export");
+          if (!response.ok) throw new Error("Could not export vault (HTTP " + response.status + ").");
+          downloadSnapshot(await response.json(), "veil-encrypted-export.json");
+          status(".transfer-status", "Encrypted export downloaded. Keep an unlock secret with it.");
+        } catch (error) {
+          status(".transfer-status", error instanceof Error ? error.message : "Could not export vault.");
+        }
+      }
+      async function openRestore() {
+        try {
+          await lockVault();
+          await chrome.windows.create({
+            url: chrome.runtime.getURL("restore.html"),
+            type: "popup",
+            width: 480,
+            height: 590
+          });
+        } catch (error) {
+          status(".transfer-status", error instanceof Error ? error.message : "Could not open restore tab.");
+        }
+      }
+      async function activateVault(key) {
+        if (!bearerToken) throw new Error("Sign in first.");
+        vaultDeadline = await session.saveUnlock(bearerToken, key, Date.now());
+        vaultKey = key;
+        renderVaultState();
+        scheduleIdleTimer();
+        try {
+          await loadRecords();
+        } catch (error) {
+          status(".records-status", error instanceof Error ? error.message : "Could not load records.");
+        }
+      }
       async function createVault(event) {
         event.preventDefault();
         if (!bearerToken) return;
-        const form = element(".create-vault");
         const input = element(".create-passphrase");
-        const button = form.querySelector("button[type=submit]");
-        if (!input.value) return;
+        const button = element(".create-vault button[type=submit]");
         button.disabled = true;
-        let derived = null;
+        let created = null;
         try {
-          const salt = generateVaultSalt();
-          derived = await deriveVaultKey(input.value, salt);
-          const verifier = encryptVerifierEnvelope(derived);
-          const settings = {
-            ...KDF_PARAMETERS,
-            kdfSaltBase64: bytesToBase64(salt),
-            verifierCiphertextBase64: verifier.ciphertextBase64,
-            verifierNonceBase64: verifier.nonceBase64,
-            verifierFormatVersion: verifier.formatVersion
-          };
-          const response = await apiRequest("/vault-settings", { method: "POST", body: JSON.stringify(settings) });
+          created = await createVaultV2(input.value);
+          const response = await apiRequest("/vault", { method: "POST", body: JSON.stringify(created.header) });
           if (response.status === 409) {
             await loadVaultSettings();
             return;
           }
           if (response.status !== 201) throw new Error("Could not create vault (HTTP " + response.status + ").");
-          vaultSettings = settings;
+          vaultSettings = created.header;
           settingsLoaded = true;
-          vaultDeadline = await session.saveUnlock(bearerToken, derived, Date.now());
-          vaultKey = derived;
-          derived = null;
-          renderVaultState();
-          scheduleIdleTimer();
-          status(".vault-status", "");
+          pendingRecoveryCode = created.recoveryCode;
+          element(".recovery-output").textContent = created.recoveryCode;
+          await activateVault(created.key);
+          created = null;
+          status(".vault-status", "Save the recovery code now. It will not be shown again.");
         } catch (error) {
           status(".vault-status", error instanceof Error ? error.message : "Could not create vault.");
         } finally {
-          derived?.fill(0);
+          created?.key.fill(0);
           input.value = "";
           button.disabled = false;
-        }
-        if (vaultKey) {
-          try {
-            await loadRecords();
-          } catch (error) {
-            status(".records-status", error instanceof Error ? error.message : "Could not load records.");
-          }
+          renderVaultState();
         }
       }
       async function unlockVault(event) {
@@ -2594,34 +3267,68 @@
         if (!vaultSettings || !bearerToken) return;
         const input = element(".unlock-passphrase");
         const button = element(".unlock-vault button[type=submit]");
-        if (!input.value) return;
         button.disabled = true;
-        let derived = null;
+        let key = null;
         try {
-          derived = await unlockVaultKey(input.value, base64ToBytes(vaultSettings.kdfSaltBase64), {
-            ciphertextBase64: vaultSettings.verifierCiphertextBase64,
-            nonceBase64: vaultSettings.verifierNonceBase64,
-            formatVersion: vaultSettings.verifierFormatVersion
-          });
-          vaultDeadline = await session.saveUnlock(bearerToken, derived, Date.now());
-          vaultKey = derived;
-          derived = null;
-          renderVaultState();
-          scheduleIdleTimer();
+          key = await unlockWithPassphraseV2(vaultSettings, input.value);
+          await activateVault(key);
+          key = null;
           status(".vault-status", "");
         } catch {
-          status(".vault-status", "Wrong vault passphrase or damaged verifier.");
+          status(".vault-status", "Wrong vault passphrase or damaged vault header.");
         } finally {
-          derived?.fill(0);
+          key?.fill(0);
           input.value = "";
           button.disabled = false;
         }
-        if (vaultKey) {
-          try {
-            await loadRecords();
-          } catch (error) {
-            status(".records-status", error instanceof Error ? error.message : "Could not load records.");
-          }
+      }
+      async function recoverVault(event) {
+        event.preventDefault();
+        if (!vaultSettings || !bearerToken) return;
+        const input = element(".recovery-code");
+        const code = input.value.trim();
+        let key = null;
+        try {
+          key = unlockWithRecoveryV2(vaultSettings, code);
+          recoveryUnlockCode = code;
+          await activateVault(key);
+          key = null;
+          status(".vault-status", "Vault unlocked with recovery code.");
+        } catch {
+          recoveryUnlockCode = null;
+          status(".vault-status", "Invalid recovery code or damaged vault header.");
+        } finally {
+          key?.fill(0);
+          input.value = "";
+          renderVaultState();
+        }
+      }
+      async function resetPassphrase(event) {
+        event.preventDefault();
+        if (!vaultSettings || !recoveryUnlockCode) return;
+        const first = element("#new-passphrase");
+        const second = element("#confirm-passphrase");
+        if (first.value !== second.value) {
+          status(".vault-status", "Passphrases do not match.");
+          return;
+        }
+        try {
+          const replacement = await resetPassphraseV2(vaultSettings, recoveryUnlockCode, first.value);
+          replacement.revision = vaultSettings.revision + 1;
+          const response = await apiRequest("/vault?expectedRevision=" + vaultSettings.revision, {
+            method: "PUT",
+            body: JSON.stringify(replacement)
+          });
+          if (response.status !== 204) throw new Error(response.status === 409 ? "Vault changed. Sign in and unlock again." : "Could not replace passphrase.");
+          vaultSettings = replacement;
+          recoveryUnlockCode = null;
+          status(".vault-status", "Vault passphrase replaced.");
+        } catch (error) {
+          status(".vault-status", error instanceof Error ? error.message : "Could not replace passphrase.");
+        } finally {
+          first.value = "";
+          second.value = "";
+          renderVaultState();
         }
       }
       async function signIn(event) {
@@ -2810,8 +3517,11 @@
             async () => {
               button.disabled = true;
               try {
-                const envelope = encryptRecordEnvelope(vaultKey, JSON.stringify(entry));
-                const response = await apiRequest(updating ? "/records/" + editingId : "/records", {
+                const existing = updating ? openRecords.find((record) => record.recordId === editingId) : null;
+                if (updating && !existing) throw new Error("Entry changed. Refresh and try again.");
+                const envelope = encryptRecordV2(vaultSettings, vaultKey, JSON.stringify(entry), existing?.recordId);
+                const recordPath = updating ? "/vault/records/" + editingId + "?vaultId=" + vaultSettings.vaultId + "&expectedRevision=" + existing.revision : "/vault/records?vaultId=" + vaultSettings.vaultId;
+                const response = await apiRequest(recordPath, {
                   method: updating ? "PUT" : "POST",
                   body: JSON.stringify(envelope)
                 });
@@ -2819,6 +3529,7 @@
                   throw new Error("Could not save entry (HTTP " + response.status + ").");
                 }
                 clearEditor();
+                await loadVaultSettings();
                 await loadRecords();
                 status(".entry-status", updating ? "Updated." : "Saved.");
               } finally {
@@ -2834,9 +3545,12 @@
         if (!vaultKey) return;
         try {
           await runAfterConfirmation("Delete this synthetic entry?", (message) => window.confirm(message), async () => {
-            const response = await apiRequest("/records/" + id, { method: "DELETE" });
+            const existing = openRecords.find((record) => record.recordId === id);
+            if (!existing) throw new Error("Entry changed. Refresh and try again.");
+            const response = await apiRequest("/vault/records/" + id + "?vaultId=" + vaultSettings.vaultId + "&expectedRevision=" + existing.revision, { method: "DELETE" });
             if (response.status !== 204) throw new Error("Could not delete entry.");
             if (editingId === id) clearEditor();
+            await loadVaultSettings();
             await loadRecords();
             status(".entry-status", "Deleted.");
           });
@@ -2853,6 +3567,7 @@
         return probe?.result === true ? tab.id : null;
       }
       async function refreshDemoContext() {
+        if (!LOCAL_DEMO) return;
         activeDemoTabId = null;
         try {
           activeDemoTabId = await demoTabId();
@@ -2887,7 +3602,7 @@
       }
       async function fillSelectedDemo() {
         if (!vaultKey) return;
-        const id = Number(element(".matching-record").value);
+        const id = element(".matching-record").value;
         const record = openRecords.find((item) => item.recordId === id);
         try {
           const tabId = await demoTabId();
@@ -2923,6 +3638,23 @@
         });
         element(".unlock-vault").addEventListener("submit", (event) => {
           void unlockVault(event);
+        });
+        element(".recover-vault").addEventListener("submit", (event) => {
+          void recoverVault(event);
+        });
+        element(".reset-passphrase-form").addEventListener("submit", (event) => {
+          void resetPassphrase(event);
+        });
+        element(".dismiss-recovery").addEventListener("click", () => {
+          pendingRecoveryCode = null;
+          element(".recovery-output").textContent = "";
+          renderVaultState();
+        });
+        element(".export-vault").addEventListener("click", () => {
+          void exportVault();
+        });
+        element(".open-restore").addEventListener("click", () => {
+          void openRestore();
         });
         element(".entry-form").addEventListener("submit", (event) => {
           void saveRecord(event);

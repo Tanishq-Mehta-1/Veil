@@ -68,3 +68,14 @@ details[open] .disclosure-icon { transform: rotate(225deg); }
 .demo-panel .button-row .button { flex: 1; }
 footer { padding: 8px 4px 0; color: #68829b; font-size: 10px; text-align: center; }
 [hidden] { display: none !important; }
+.recovery-output {
+    display: block;
+    overflow-wrap: anywhere;
+    user-select: all;
+    margin: 12px 0;
+}
+.transfer-content { display: flex; flex-direction: column; gap: 12px; padding-top: 16px; }
+.transfer-content p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.transfer-content .button { width: 100%; }
+.transfer-divider { height: 1px; margin: 4px 0; background: var(--line); }
+.transfer-content .transfer-status { color: var(--blue-dark); }

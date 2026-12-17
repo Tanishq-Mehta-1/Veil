@@ -7,8 +7,7 @@ AGENTS.md
 /.env.*
 !/.env.example
 node_modules
+/extension/dist/
 /backend/Online Application Receipt.pdf
-/docs/*
-!/docs/API-Curl-Examples.md
-!/docs/LocalSetup.md
-!/docs/DevelopmentLog.md
+/docs/
+sshkey.private

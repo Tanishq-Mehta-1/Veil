@@ -4,6 +4,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.junit.jupiter.api.Assertions.*;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,7 +54,7 @@ class SecurityBoundaryTests {
 
     @Test
     void recordAndLogoutRoutesRequireBearerAuthentication() throws Exception {
-        mockMvc.perform(get("/api/records"))
+        mockMvc.perform(get("/api/vault/records"))
                 .andExpect(status().isUnauthorized());
         mockMvc.perform(post("/api/auth/logout"))
                 .andExpect(status().isUnauthorized());
@@ -61,11 +62,22 @@ class SecurityBoundaryTests {
 
     @Test
     void validOpaqueBearerAuthenticationPassesTheRecordRouteGate() throws Exception {
-        mockMvc.perform(post("/api/records")
+        mockMvc.perform(post("/api/vault/records")
                         .with(opaqueToken().attributes(attributes -> attributes.put("account_id", 47L)))
                         .contentType("application/json")
                         .content("{}"))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void corsConfigurationAllowsOnlyTheSelectedExtensionOrigin() {
+        String origin = "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        var request = new org.springframework.mock.web.MockHttpServletRequest("GET", "/api/vault");
+        var config = SecurityConfig.corsSource(origin).getCorsConfiguration(request);
+        assertNotNull(config);
+        assertEquals(origin, config.checkOrigin(origin));
+        assertNull(config.checkOrigin("chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"));
+        assertThrows(IllegalArgumentException.class, () -> SecurityConfig.corsSource("*"));
     }
 
     @Configuration(proxyBeanMethods = false)
@@ -88,6 +100,16 @@ class SecurityBoundaryTests {
         api apiController(org.springframework.security.crypto.password.PasswordEncoder passwordEncoder,
                 JdbcClient jdbcClient) {
             return new api(passwordEncoder, jdbcClient);
+        }
+
+        @Bean
+        VaultApi vaultController(JdbcClient jdbcClient, tools.jackson.databind.ObjectMapper json) {
+            return new VaultApi(jdbcClient, json);
+        }
+
+        @Bean
+        tools.jackson.databind.ObjectMapper objectMapper() {
+            return new tools.jackson.databind.ObjectMapper();
         }
 
         @Bean

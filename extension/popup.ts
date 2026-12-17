@@ -1,14 +1,14 @@
 import {
-    base64ToBytes, bytesToBase64, decryptRecordEnvelope, deriveVaultKey,
-    encryptRecordEnvelope, encryptVerifierEnvelope, generateVaultSalt, unlockVaultKey,
-    type EncryptedRecordEnvelope,
-} from "./vault-crypto";
+    createVaultV2, unlockWithPassphraseV2, unlockWithRecoveryV2, resetPassphraseV2,
+    encryptRecordV2, decryptRecordV2, type VaultHeaderV2, type RecordEnvelopeV2,
+} from "./vault-v2";
 import { fillDemoForm, probeDemoForm, readDemoForm } from "./demo-form";
 import { fetchFromApi, loginFailureMessage, loginIdentityPayload, SERVER_UNAVAILABLE } from "./auth-flow";
 import { SessionState, VAULT_IDLE_MS } from "./session-state";
 import {
     clearVaultMemory, entryMatchesOrigin, entryOrigin, resetIdleLockTimer, runAfterConfirmation,
 } from "./vault-workflow";
+import { API_BASE_URL, LOCAL_DEMO } from "./api-config";
 
 declare const chrome: {
     storage: { session: {
@@ -20,7 +20,11 @@ declare const chrome: {
         create(name: string, info: { when: number }): Promise<void>;
         clear(name: string): Promise<boolean>;
     };
-    tabs: { query(options: { active: boolean; currentWindow: boolean }): Promise<Array<{ id?: number; url?: string }>> };
+    tabs: {
+        query(options: { active: boolean; currentWindow: boolean }): Promise<Array<{ id?: number; url?: string }>>;
+    };
+    windows: { create(options: { url: string; type: "popup"; width: number; height: number }): Promise<unknown> };
+    runtime: { getURL(path: string): string };
     scripting: {
         executeScript(options: {
             target: { tabId: number };
@@ -30,31 +34,21 @@ declare const chrome: {
     };
 };
 
-const API_BASE_URL = "http://localhost:8080/api";
 const DEMO_URL = "http://localhost:8080/demo-login.html";
 const session = new SessionState(chrome.storage.session, chrome.alarms);
-const KDF_PARAMETERS = {
-    kdfAlgorithm: "argon2id-v19",
-    kdfOpslimit: 2,
-    kdfMemlimitBytes: 19922944,
-} as const;
-
-type VaultSettings = typeof KDF_PARAMETERS & {
-    kdfSaltBase64: string;
-    verifierCiphertextBase64: string;
-    verifierNonceBase64: string;
-    verifierFormatVersion: number;
-};
+type VaultSettings = VaultHeaderV2;
 type VaultEntry = { url: string; username: string; password: string; notes: string };
-type StoredRecord = EncryptedRecordEnvelope & { recordId: number };
-type OpenRecord = { recordId: number; entry: VaultEntry };
+type StoredRecord = RecordEnvelopeV2 & { revision: number };
+type OpenRecord = { recordId: string; revision: number; entry: VaultEntry };
 
 let bearerToken: string | null = null;
 let vaultKey: Uint8Array | null = null;
 let vaultSettings: VaultSettings | null = null;
 let settingsLoaded = false;
 let openRecords: OpenRecord[] = [];
-let editingId: number | null = null;
+let editingId: string | null = null;
+let pendingRecoveryCode: string | null = null;
+let recoveryUnlockCode: string | null = null;
 let activeDemoTabId: number | null = null;
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 let authMode: "login" | "register" = "login";
@@ -85,23 +79,18 @@ function show(selector: string, visible: boolean): void {
 
 function isVaultSettings(value: unknown): value is VaultSettings {
     if (typeof value !== "object" || value === null) return false;
-    const s = value as Record<string, unknown>;
-    return s.kdfAlgorithm === KDF_PARAMETERS.kdfAlgorithm
-        && typeof s.kdfSaltBase64 === "string"
-        && s.kdfOpslimit === KDF_PARAMETERS.kdfOpslimit
-        && s.kdfMemlimitBytes === KDF_PARAMETERS.kdfMemlimitBytes
-        && typeof s.verifierCiphertextBase64 === "string"
-        && typeof s.verifierNonceBase64 === "string"
-        && s.verifierFormatVersion === 1;
+    const v = value as Record<string, unknown>;
+    return v.formatVersion === 2 && typeof v.vaultId === "string"
+        && Number.isSafeInteger(v.revision) && typeof v.passphraseWrap === "object"
+        && typeof v.recoveryWrap === "object";
 }
 
 function isStoredRecord(value: unknown): value is StoredRecord {
     if (typeof value !== "object" || value === null) return false;
     const r = value as Record<string, unknown>;
-    return Number.isSafeInteger(r.recordId) && (r.recordId as number) > 0
-        && typeof r.ciphertextBase64 === "string"
-        && typeof r.nonceBase64 === "string"
-        && r.formatVersion === 1;
+    return r.formatVersion === 2 && typeof r.recordId === "string"
+        && typeof r.nonce === "string" && typeof r.ciphertext === "string"
+        && Number.isSafeInteger(r.revision);
 }
 
 function isVaultEntry(value: unknown): value is VaultEntry {
@@ -163,6 +152,9 @@ function clearVaultKey(): void {
     const cleared = clearVaultMemory(vaultKey, openRecords);
     vaultKey = cleared.key;
     openRecords = cleared.entries;
+    pendingRecoveryCode = null;
+    recoveryUnlockCode = null;
+    element<HTMLElement>(".recovery-output").textContent = "";
     activeDemoTabId = null;
     clearEditor();
     renderRecords();
@@ -178,10 +170,15 @@ function renderVaultState(): void {
     show(".sign-out", signedIn);
     show(".vault-view", signedIn || restoringSession);
     show(".vault-loading", restoringSession || signedIn && !settingsLoaded);
+    show(".transfer-panel", signedIn && settingsLoaded);
     show(".vault-gate", signedIn && settingsLoaded && !unlocked);
     show(".create-vault", signedIn && settingsLoaded && !vaultSettings);
     show(".unlock-vault", signedIn && settingsLoaded && Boolean(vaultSettings) && !unlocked);
+    show(".recover-vault", signedIn && settingsLoaded && Boolean(vaultSettings) && !unlocked);
+    show(".recovery-display", Boolean(pendingRecoveryCode));
+    show(".reset-passphrase", unlocked && Boolean(recoveryUnlockCode));
     show(".unlocked-vault", unlocked);
+    show(".demo-panel", unlocked && LOCAL_DEMO);
 }
 
 function switchAuthMode(mode: "login" | "register"): void {
@@ -281,17 +278,17 @@ async function loadRecords(): Promise<void> {
     openRecords = [];
     renderRecords();
     renderMatches();
-    const response = await apiRequest("/records");
+    const response = await apiRequest("/vault/records");
     if (!response.ok) throw new Error("Could not load records (HTTP " + response.status + ").");
     const data: unknown = await response.json();
     if (!vaultKey) return;
     if (!Array.isArray(data)) throw new Error("Invalid record list.");
     const decoded: OpenRecord[] = data.map((item: unknown) => {
         if (!isStoredRecord(item)) throw new Error("Invalid encrypted record.");
-        const entry: unknown = JSON.parse(decryptRecordEnvelope(vaultKey!, item));
+        const entry: unknown = JSON.parse(decryptRecordV2(vaultSettings!, vaultKey!, item));
         if (!isVaultEntry(entry)) throw new Error("Invalid decrypted record.");
         entryOrigin(entry.url);
-        return { recordId: item.recordId, entry };
+        return { recordId: item.recordId, revision: item.revision, entry };
     });
     openRecords = decoded;
     renderRecords();
@@ -299,7 +296,7 @@ async function loadRecords(): Promise<void> {
 }
 
 async function loadVaultSettings(): Promise<void> {
-    const response = await apiRequest("/vault-settings");
+    const response = await apiRequest("/vault");
     if (response.status === 404) {
         vaultSettings = null;
         settingsLoaded = true;
@@ -316,50 +313,75 @@ async function loadVaultSettings(): Promise<void> {
     status(".vault-status", "");
 }
 
+function downloadSnapshot(snapshot: unknown, filename: string): void {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(snapshot)], { type: "application/json" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+async function exportVault(): Promise<void> {
+    try {
+        const response = await apiRequest("/vault/export");
+        if (!response.ok) throw new Error("Could not export vault (HTTP " + response.status + ").");
+        downloadSnapshot(await response.json(), "veil-encrypted-export.json");
+        status(".transfer-status", "Encrypted export downloaded. Keep an unlock secret with it.");
+    } catch (error) {
+        status(".transfer-status", error instanceof Error ? error.message : "Could not export vault.");
+    }
+}
+
+async function openRestore(): Promise<void> {
+    try {
+        await lockVault();
+        await chrome.windows.create({
+            url: chrome.runtime.getURL("restore.html"), type: "popup", width: 480, height: 590,
+        });
+    } catch (error) {
+        status(".transfer-status", error instanceof Error ? error.message : "Could not open restore tab.");
+    }
+}
+
+async function activateVault(key: Uint8Array): Promise<void> {
+    if (!bearerToken) throw new Error("Sign in first.");
+    vaultDeadline = await session.saveUnlock(bearerToken, key, Date.now());
+    vaultKey = key;
+    renderVaultState();
+    scheduleIdleTimer();
+    try { await loadRecords(); }
+    catch (error) { status(".records-status", error instanceof Error ? error.message : "Could not load records."); }
+}
+
 async function createVault(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     if (!bearerToken) return;
-    const form = element<HTMLFormElement>(".create-vault");
     const input = element<HTMLInputElement>(".create-passphrase");
-    const button = form.querySelector<HTMLButtonElement>("button[type=submit]")!;
-    if (!input.value) return;
+    const button = element<HTMLButtonElement>(".create-vault button[type=submit]");
     button.disabled = true;
-    let derived: Uint8Array | null = null;
+    let created: Awaited<ReturnType<typeof createVaultV2>> | null = null;
     try {
-        const salt = generateVaultSalt();
-        derived = await deriveVaultKey(input.value, salt);
-        const verifier = encryptVerifierEnvelope(derived);
-        const settings: VaultSettings = {
-            ...KDF_PARAMETERS,
-            kdfSaltBase64: bytesToBase64(salt),
-            verifierCiphertextBase64: verifier.ciphertextBase64,
-            verifierNonceBase64: verifier.nonceBase64,
-            verifierFormatVersion: verifier.formatVersion,
-        };
-        const response = await apiRequest("/vault-settings", { method: "POST", body: JSON.stringify(settings) });
-        if (response.status === 409) {
-            await loadVaultSettings();
-            return;
-        }
+        created = await createVaultV2(input.value);
+        const response = await apiRequest("/vault", { method: "POST", body: JSON.stringify(created.header) });
+        if (response.status === 409) { await loadVaultSettings(); return; }
         if (response.status !== 201) throw new Error("Could not create vault (HTTP " + response.status + ").");
-        vaultSettings = settings;
+        vaultSettings = created.header;
         settingsLoaded = true;
-        vaultDeadline = await session.saveUnlock(bearerToken, derived, Date.now());
-        vaultKey = derived;
-        derived = null;
-        renderVaultState();
-        scheduleIdleTimer();
-        status(".vault-status", "");
+        pendingRecoveryCode = created.recoveryCode;
+        element<HTMLElement>(".recovery-output").textContent = created.recoveryCode;
+        await activateVault(created.key);
+        created = null;
+        status(".vault-status", "Save the recovery code now. It will not be shown again.");
     } catch (error) {
         status(".vault-status", error instanceof Error ? error.message : "Could not create vault.");
     } finally {
-        derived?.fill(0);
+        created?.key.fill(0);
         input.value = "";
         button.disabled = false;
-    }
-    if (vaultKey) {
-        try { await loadRecords(); }
-        catch (error) { status(".records-status", error instanceof Error ? error.message : "Could not load records."); }
+        renderVaultState();
     }
 }
 
@@ -368,32 +390,51 @@ async function unlockVault(event: SubmitEvent): Promise<void> {
     if (!vaultSettings || !bearerToken) return;
     const input = element<HTMLInputElement>(".unlock-passphrase");
     const button = element<HTMLButtonElement>(".unlock-vault button[type=submit]");
-    if (!input.value) return;
     button.disabled = true;
-    let derived: Uint8Array | null = null;
+    let key: Uint8Array | null = null;
     try {
-        derived = await unlockVaultKey(input.value, base64ToBytes(vaultSettings.kdfSaltBase64), {
-            ciphertextBase64: vaultSettings.verifierCiphertextBase64,
-            nonceBase64: vaultSettings.verifierNonceBase64,
-            formatVersion: vaultSettings.verifierFormatVersion,
-        });
-        vaultDeadline = await session.saveUnlock(bearerToken, derived, Date.now());
-        vaultKey = derived;
-        derived = null;
-        renderVaultState();
-        scheduleIdleTimer();
+        key = await unlockWithPassphraseV2(vaultSettings, input.value);
+        await activateVault(key);
+        key = null;
         status(".vault-status", "");
-    } catch {
-        status(".vault-status", "Wrong vault passphrase or damaged verifier.");
-    } finally {
-        derived?.fill(0);
-        input.value = "";
-        button.disabled = false;
-    }
-    if (vaultKey) {
-        try { await loadRecords(); }
-        catch (error) { status(".records-status", error instanceof Error ? error.message : "Could not load records."); }
-    }
+    } catch { status(".vault-status", "Wrong vault passphrase or damaged vault header."); }
+    finally { key?.fill(0); input.value = ""; button.disabled = false; }
+}
+
+async function recoverVault(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    if (!vaultSettings || !bearerToken) return;
+    const input = element<HTMLInputElement>(".recovery-code");
+    const code = input.value.trim();
+    let key: Uint8Array | null = null;
+    try {
+        key = unlockWithRecoveryV2(vaultSettings, code);
+        recoveryUnlockCode = code;
+        await activateVault(key);
+        key = null;
+        status(".vault-status", "Vault unlocked with recovery code.");
+    } catch { recoveryUnlockCode = null; status(".vault-status", "Invalid recovery code or damaged vault header."); }
+    finally { key?.fill(0); input.value = ""; renderVaultState(); }
+}
+
+async function resetPassphrase(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    if (!vaultSettings || !recoveryUnlockCode) return;
+    const first = element<HTMLInputElement>("#new-passphrase");
+    const second = element<HTMLInputElement>("#confirm-passphrase");
+    if (first.value !== second.value) { status(".vault-status", "Passphrases do not match."); return; }
+    try {
+        const replacement = await resetPassphraseV2(vaultSettings, recoveryUnlockCode, first.value);
+        replacement.revision = vaultSettings.revision + 1;
+        const response = await apiRequest("/vault?expectedRevision=" + vaultSettings.revision, {
+            method: "PUT", body: JSON.stringify(replacement),
+        });
+        if (response.status !== 204) throw new Error(response.status === 409 ? "Vault changed. Sign in and unlock again." : "Could not replace passphrase.");
+        vaultSettings = replacement;
+        recoveryUnlockCode = null;
+        status(".vault-status", "Vault passphrase replaced.");
+    } catch (error) { status(".vault-status", error instanceof Error ? error.message : "Could not replace passphrase."); }
+    finally { first.value = ""; second.value = ""; renderVaultState(); }
 }
 
 async function signIn(event: SubmitEvent): Promise<void> {
@@ -548,7 +589,7 @@ async function registerAccount(event: SubmitEvent): Promise<void> {
     }
 }
 
-function editRecord(id: number): void {
+function editRecord(id: string): void {
     const record = openRecords.find(item => item.recordId === id);
     if (!record) return;
     element<HTMLDetailsElement>(".editor-panel").open = true;
@@ -580,14 +621,20 @@ async function saveRecord(event: SubmitEvent): Promise<void> {
             async () => {
                 button.disabled = true;
                 try {
-                    const envelope = encryptRecordEnvelope(vaultKey!, JSON.stringify(entry));
-                    const response = await apiRequest(updating ? "/records/" + editingId : "/records", {
+                    const existing = updating ? openRecords.find(record => record.recordId === editingId) : null;
+                    if (updating && !existing) throw new Error("Entry changed. Refresh and try again.");
+                    const envelope = encryptRecordV2(vaultSettings!, vaultKey!, JSON.stringify(entry), existing?.recordId);
+                    const recordPath = updating
+                        ? "/vault/records/" + editingId + "?vaultId=" + vaultSettings!.vaultId + "&expectedRevision=" + existing!.revision
+                        : "/vault/records?vaultId=" + vaultSettings!.vaultId;
+                    const response = await apiRequest(recordPath, {
                         method: updating ? "PUT" : "POST", body: JSON.stringify(envelope),
                     });
                     if (response.status !== (updating ? 204 : 201)) {
                         throw new Error("Could not save entry (HTTP " + response.status + ").");
                     }
                     clearEditor();
+                    await loadVaultSettings();
                     await loadRecords();
                     status(".entry-status", updating ? "Updated." : "Saved.");
                 } finally { button.disabled = false; }
@@ -598,13 +645,16 @@ async function saveRecord(event: SubmitEvent): Promise<void> {
     }
 }
 
-async function deleteRecord(id: number): Promise<void> {
+async function deleteRecord(id: string): Promise<void> {
     if (!vaultKey) return;
     try {
         await runAfterConfirmation("Delete this synthetic entry?", message => window.confirm(message), async () => {
-            const response = await apiRequest("/records/" + id, { method: "DELETE" });
+            const existing = openRecords.find(record => record.recordId === id);
+            if (!existing) throw new Error("Entry changed. Refresh and try again.");
+            const response = await apiRequest("/vault/records/" + id + "?vaultId=" + vaultSettings!.vaultId + "&expectedRevision=" + existing.revision, { method: "DELETE" });
             if (response.status !== 204) throw new Error("Could not delete entry.");
             if (editingId === id) clearEditor();
+            await loadVaultSettings();
             await loadRecords();
             status(".entry-status", "Deleted.");
         });
@@ -623,6 +673,7 @@ async function demoTabId(): Promise<number | null> {
 }
 
 async function refreshDemoContext(): Promise<void> {
+    if (!LOCAL_DEMO) return;
     activeDemoTabId = null;
     try { activeDemoTabId = await demoTabId(); }
     catch { /* The active page may not allow extension injection. */ }
@@ -658,7 +709,7 @@ async function captureDemoForm(): Promise<void> {
 
 async function fillSelectedDemo(): Promise<void> {
     if (!vaultKey) return;
-    const id = Number(element<HTMLSelectElement>(".matching-record").value);
+    const id = element<HTMLSelectElement>(".matching-record").value;
     const record = openRecords.find(item => item.recordId === id);
     try {
         const tabId = await demoTabId();
@@ -685,6 +736,11 @@ document.addEventListener("DOMContentLoaded", () => {
     element<HTMLButtonElement>(".show-login").addEventListener("click", () => switchAuthMode("login"));
     element<HTMLFormElement>(".create-vault").addEventListener("submit", event => { void createVault(event); });
     element<HTMLFormElement>(".unlock-vault").addEventListener("submit", event => { void unlockVault(event); });
+    element<HTMLFormElement>(".recover-vault").addEventListener("submit", event => { void recoverVault(event); });
+    element<HTMLFormElement>(".reset-passphrase-form").addEventListener("submit", event => { void resetPassphrase(event); });
+    element<HTMLButtonElement>(".dismiss-recovery").addEventListener("click", () => { pendingRecoveryCode = null; element<HTMLElement>(".recovery-output").textContent = ""; renderVaultState(); });
+    element<HTMLButtonElement>(".export-vault").addEventListener("click", () => { void exportVault(); });
+    element<HTMLButtonElement>(".open-restore").addEventListener("click", () => { void openRestore(); });
     element<HTMLFormElement>(".entry-form").addEventListener("submit", event => { void saveRecord(event); });
     element<HTMLButtonElement>(".lock-vault").addEventListener("click", () => { void lockVault(); });
     element<HTMLButtonElement>(".sign-out").addEventListener("click", () => { void signOut(); });

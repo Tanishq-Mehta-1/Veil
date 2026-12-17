@@ -46,6 +46,17 @@
                 <div class="vault-loading panel" hidden>
                     <h1>Loading…</h1>
                 </div>
+                <details class="transfer-panel panel" hidden>
+                    <summary><span>Backup and restore</span><span class="disclosure-icon" aria-hidden="true"></span></summary>
+                    <div class="transfer-content">
+                        <p>Download an encrypted backup. Keep your vault passphrase or recovery code with it.</p>
+                        <button class="button button-quiet export-vault" type="button">Download backup</button>
+                        <div class="transfer-divider" aria-hidden="true"></div>
+                        <p>Restore opens a small window so file selection stays open.</p>
+                        <button class="button button-primary open-restore" type="button">Restore backup</button>
+                        <p class="transfer-status status-message" role="status" aria-live="polite"></p>
+                    </div>
+                </details>
                 <div class="vault-gate">
                     <form class="create-vault panel" hidden>
                         <h1>Create vault</h1>
@@ -59,12 +70,34 @@
                         <input id="unlock-passphrase" class="unlock-passphrase" type="password" autocomplete="current-password" required>
                         <button class="button button-primary" type="submit">Unlock vault</button>
                     </form>
+                    <form class="recover-vault panel" hidden>
+                        <h2>Use recovery code</h2>
+                        <label for="recovery-code">Recovery code</label>
+                        <input id="recovery-code" class="recovery-code" type="text" autocomplete="off" required>
+                        <button class="button button-quiet" type="submit">Unlock with recovery code</button>
+                    </form>
+                </div>
+                <div class="recovery-display panel" hidden>
+                    <h2>Save your recovery code</h2>
+                    <p>Shown once. Save it somewhere safe; it stays valid for this vault.</p>
+                    <code class="recovery-output"></code>
+                    <button class="button button-primary dismiss-recovery" type="button">I saved it</button>
                 </div>
                 <section class="unlocked-vault" aria-labelledby="entries-heading" hidden>
                     <div class="vault-heading">
                         <h1 id="entries-heading">Entries</h1>
                         <button class="button button-quiet lock-vault" type="button">Lock</button>
                     </div>
+                    <details class="reset-passphrase panel" hidden>
+                        <summary>Set a new vault passphrase</summary>
+                        <form class="reset-passphrase-form">
+                            <label for="new-passphrase">New vault passphrase</label>
+                            <input id="new-passphrase" type="password" autocomplete="new-password" required>
+                            <label for="confirm-passphrase">Confirm new vault passphrase</label>
+                            <input id="confirm-passphrase" type="password" autocomplete="new-password" required>
+                            <button class="button button-primary" type="submit">Replace passphrase</button>
+                        </form>
+                    </details>
                     <section class="panel entries-panel" aria-label="Saved entries">
                         <div class="section-heading">
                             <button class="button button-quiet refresh-records" type="button">Refresh</button>
@@ -78,7 +111,7 @@
                         <form class="entry-form">
                             <h2 class="editor-heading">New entry</h2>
                             <label for="entry-url">Site URL</label>
-                            <input id="entry-url" class="entry-url" type="url" placeholder="http://localhost:8080" required>
+                            <input id="entry-url" class="entry-url" type="url" placeholder="https://example.test" required>
                             <label for="entry-username">Username</label>
                             <input id="entry-username" class="entry-username" type="text" autocomplete="off" required>
                             <label for="entry-password">Password</label>
