@@ -1,0 +1,38 @@
+services:
+  - type: web
+    name: veil-synthetic-staging-api
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: Dockerfile
+    plan: free
+    autoDeployTrigger: "off"
+    healthCheckPath: /api/health
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: staging
+      - key: DB_HOST
+        fromDatabase:
+          name: veil-synthetic-staging-db
+          property: host
+      - key: DB_PORT
+        fromDatabase:
+          name: veil-synthetic-staging-db
+          property: port
+      - key: DB_NAME
+        fromDatabase:
+          name: veil-synthetic-staging-db
+          property: database
+      - key: DB_USER
+        fromDatabase:
+          name: veil-synthetic-staging-db
+          property: user
+      - key: DB_PASSWORD
+        fromDatabase:
+          name: veil-synthetic-staging-db
+          property: password
+      - key: VEIL_EXTENSION_ORIGIN
+        sync: false
+databases:
+  - name: veil-synthetic-staging-db
+    databaseName: veil_synthetic_staging
+    plan: free
