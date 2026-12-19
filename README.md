@@ -1,49 +1,85 @@
-<p align="center"><img src="assets/Veil_logo.png" width="88" height="88" alt="Veil logo"></p>
+<p align="center"><img src="./assets/Veil_logo.png" width="100" height="100" alt="Veil logo"></p>
 
-# Veil
+<h1 align="center">Veil</h1>
 
-Veil is an experimental Chromium extension for exploring an encrypted vault with **synthetic credentials only**. It pairs a Manifest V3 extension with a Spring Boot API and PostgreSQL. The extension encrypts vault contents before upload; the API stores opaque ciphertext and enforces account ownership.
+<p align="center">A browser extension for storing synthetic credentials in an encrypted vault.</p>
 
-## What it demonstrates
+<p align="center">
+  <a href="https://github.com/Tanishq-Mehta-1/Veil/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/Tanishq-Mehta-1/Veil/actions/workflows/ci.yml/badge.svg"></a>
+  <img alt="Chromium Manifest V3" src="https://img.shields.io/badge/Chromium-Manifest%20V3-4285F4">
+  <img alt="Java 17" src="https://img.shields.io/badge/Java-17-ED8B00">
+  <img alt="PostgreSQL 18" src="https://img.shields.io/badge/PostgreSQL-18-4169E1">
+</p>
 
-- Separate account sign-in and vault unlocking, with short lived bearer sessions and an idle vault lock.
-- Version 2 vault wrapping with a passphrase and a recovery code.
-- Encrypted entry create, edit, delete, export, and restore flows.
-- Exact origin matching and user confirmed fill and capture on a controlled local demo page.
-- PostgreSQL migrations, CI checks, and a Render Blueprint for synthetic staging.
+Veil encrypts vault entries in the extension. The API handles sign-in and stores the encrypted data. **Use synthetic credentials only.** Veil has not had an independent security review.
 
-The API receives account credentials for registration and sign-in. It must not receive plaintext vault URLs, usernames, passwords, or notes. Veil is a prototype, **not a password manager for real accounts**. It has not had an independent security review.
+## Features
+
+- Sign in, then unlock the vault with a passphrase. The vault locks after two minutes of inactivity.
+- Add, edit, and delete entries. URLs, usernames, passwords, and notes are encrypted before upload.
+- Unlock with a recovery code, and export or restore an encrypted backup.
+- Fill or capture entries on the included local demo page, with your confirmation.
+- PostgreSQL migrations and CI checks for the API and extension.
 
 ## Architecture
 
-| Part | Responsibility |
-| --- | --- |
-| Chromium extension | Encrypts and decrypts records, holds the unlocked vault state, and renders the popup. |
-| Spring Boot API | Authenticates accounts, checks bearer sessions, scopes vault requests to an account, and stores ciphertext. |
-| PostgreSQL | Stores account hashes, session token hashes, vault headers, and encrypted records. |
+![Veil architecture: the extension signs in through the API, encrypts vault entries locally, and sends ciphertext through the API to PostgreSQL](assets/veil-architecture.svg)
 
-Vault data uses format v2 through `/api/vault`. The extension uses Argon2id for passphrase wrapping and XChaCha20-Poly1305 for authenticated encryption. A recovery code can unlock the same vault key. The API does not decrypt vault records.
+The extension handles vault unlock and encryption. The Spring Boot API handles sign-in and stores encrypted records in PostgreSQL through `/api/vault`. It cannot decrypt vault entries. Vault format **v2** uses Argon2id and XChaCha20-Poly1305.
 
 ## Run locally
 
-Requirements: Java 17, Docker with Compose, Node.js 24, and Chromium.
+Requirements: Java 17, Docker Compose, Node.js 24, and a Chromium browser.
 
-1. Copy `.env.example` to `.env` and use **synthetic local values** for its PostgreSQL variables. Keep `.env` out of Git.
-2. Start PostgreSQL from the repository root: `docker compose up -d db`.
-3. Start the API from `backend/`: `./mvnw spring-boot:run`. Check `http://localhost:8080/api/health` for `{"status":"ok"}`.
-4. From `extension/`, run `npm ci` and `npm run build`. In `chrome://extensions`, enable Developer mode and load `extension/` as an unpacked extension.
-5. Use synthetic account and vault details. The controlled form is at `http://localhost:8080/demo-login.html`; it does not submit a real login.
+1. Copy `.env.example` to `.env` and set synthetic PostgreSQL values. Do not commit `.env`.
+2. In the repository root, start PostgreSQL:
 
-## Hosted staging
+   ```sh
+   docker compose up -d db
+   ```
 
-The root [`render.yaml`](render.yaml) defines a free web service and a free PostgreSQL database. Build the extension against the assigned HTTPS API origin with `npm run build:hosted -- --api-origin=https://YOUR-API-HOST` from `extension/`, then load `extension/dist/hosted` unpacked. Set the web service's `VEIL_EXTENSION_ORIGIN` to `chrome-extension://` followed by that loaded extension's actual ID, and deploy the environment change.
+3. In `backend/`, start the API:
 
-Render's free web service sleeps when idle, and its free PostgreSQL database expires after 30 days. The staging deployment is for disposable synthetic data. See [Render's free plan limits](https://render.com/docs/free).
+   ```sh
+   set -a
+   . ../.env
+   set +a
+   ./mvnw spring-boot:run
+   ```
 
-## Checks
+   `http://localhost:8080/api/health` should return `{"status":"ok"}`.
 
-From `backend/`, run `./mvnw verify`. From `extension/`, run `npm run typecheck`, `npm test`, and `npm run build`. CI runs these checks and a synthetic live API integration check with PostgreSQL.
+4. In `extension/`, build the extension:
+
+   ```sh
+   npm ci
+   npm run build
+   ```
+
+5. At `chrome://extensions`, enable Developer mode and load `extension/` unpacked. Create a synthetic account and vault. Try the form at `http://localhost:8080/demo-login.html`.
+
+## Hosted demo setup
+
+[`render.yaml`](render.yaml) defines the Render API service. The staging database is on Neon. In Render, set `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, and `DB_SSL_MODE` from your Neon connection details.
+
+In `extension/`, build for your Render API:
+
+```sh
+npm ci
+npm run build:hosted -- --api-origin=https://YOUR-API-HOST
+```
+
+Load `extension/dist/hosted` unpacked. In Render, set `VEIL_EXTENSION_ORIGIN` to `chrome-extension://` plus this extension's ID, then deploy. A mismatched ID causes a CORS error. The free Render service may take a moment to wake up.
+
+## Verify
+
+```sh
+cd backend && ./mvnw verify
+cd ../extension && npm ci && npm run typecheck && npm test && npm run build
+```
+
+[CI](.github/workflows/ci.yml) also runs a synthetic API flow against PostgreSQL.
 
 ## Limits
 
-The API can observe account identity, request timing, and encrypted record metadata. The extension downloads a signed-in account's encrypted entries and matches origins locally. A compromised unlocked browser can access plaintext. Recovery depends on retaining the recovery code or vault passphrase and an encrypted backup. Do not enter real credentials without independent security review and tested recovery procedures.
+The API can see account identifiers, request times, and encrypted record metadata. An unlocked browser can show plaintext entries. Keep your recovery code or passphrase and an encrypted backup. Do not use real credentials without an independent security review.
