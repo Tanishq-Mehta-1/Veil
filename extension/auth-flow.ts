@@ -5,7 +5,7 @@ export function loginIdentityPayload(identifier: string, password: string):
     return value.includes("@") ? { email: value, password } : { username: value, password };
 }
 
-export const SERVER_UNAVAILABLE = "Server unavailable. Start the backend and try again.";
+export const SERVER_UNAVAILABLE = "Server unavailable. Wait a moment and try again.";
 
 export async function fetchFromApi(
     url: string,

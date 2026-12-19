@@ -172,8 +172,10 @@
         if (!found) throw new Error("Missing restore control.");
         return found;
       }
-      function status(message) {
-        element("#restore-status").textContent = message;
+      function status(message, isError = false) {
+        const target = element("#restore-status");
+        target.textContent = message;
+        target.classList.toggle("is-error", Boolean(message) && isError);
       }
       function isHeader(value) {
         if (!value || typeof value !== "object") return false;
@@ -250,11 +252,11 @@
       async function restore() {
         const file = element("#restore-file").files?.[0];
         if (!file) {
-          status("Choose an encrypted backup first.");
+          status("Choose an encrypted backup first.", true);
           return;
         }
         if (file.size > 64 * 1024 * 1024) {
-          status("Backup file is too large.");
+          status("Backup file is too large.", true);
           return;
         }
         const button = element("#restore-button");
@@ -284,7 +286,7 @@
           element("#restore-file").value = "";
           status("Vault restored. Reopen Veil and unlock it with the backup's passphrase or recovery code.");
         } catch (error) {
-          status(error instanceof Error ? error.message : "Could not restore vault.");
+          status(error instanceof Error ? error.message : "Could not restore vault.", true);
         } finally {
           button.disabled = false;
         }

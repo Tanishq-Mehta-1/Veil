@@ -2742,7 +2742,7 @@
   var init_auth_flow = __esm({
     "auth-flow.ts"() {
       "use strict";
-      SERVER_UNAVAILABLE = "Server unavailable. Start the backend and try again.";
+      SERVER_UNAVAILABLE = "Server unavailable. Wait a moment and try again.";
     }
   });
 
@@ -2953,8 +2953,10 @@
         if (!found) throw new Error("Missing popup element: " + selector);
         return found;
       }
-      function status(selector, message) {
-        element(selector).textContent = message;
+      function status(selector, message, isError = false) {
+        const target = element(selector);
+        target.textContent = message;
+        target.classList.toggle("is-error", Boolean(message) && isError);
       }
       function authError(message) {
         const target = element(".login-status");
@@ -3055,10 +3057,11 @@
         show(".vault-gate", signedIn && settingsLoaded && !unlocked);
         show(".create-vault", signedIn && settingsLoaded && !vaultSettings);
         show(".unlock-vault", signedIn && settingsLoaded && Boolean(vaultSettings) && !unlocked);
-        show(".recover-vault", signedIn && settingsLoaded && Boolean(vaultSettings) && !unlocked);
+        show(".recover-panel", signedIn && settingsLoaded && Boolean(vaultSettings) && !unlocked);
         show(".recovery-display", Boolean(pendingRecoveryCode));
         show(".reset-passphrase", unlocked && Boolean(recoveryUnlockCode));
         show(".unlocked-vault", unlocked);
+        show(".editor-panel", unlocked);
         show(".demo-panel", unlocked && LOCAL_DEMO);
       }
       function switchAuthMode(mode) {
@@ -3115,21 +3118,37 @@
         list.replaceChildren();
         for (const record of openRecords) {
           const row = document.createElement("li");
-          const label = document.createElement("span");
-          label.textContent = record.entry.username + " \u2014 " + record.entry.url + " ";
+          row.className = "record-item";
+          const details = document.createElement("div");
+          details.className = "record-details";
+          const title = document.createElement("strong");
+          title.className = "record-title";
+          title.textContent = record.entry.username;
+          title.title = record.entry.username;
+          const url = document.createElement("span");
+          url.className = "record-url";
+          url.textContent = record.entry.url;
+          url.title = record.entry.url;
+          details.append(title, url);
+          const actions = document.createElement("div");
+          actions.className = "record-actions";
           const edit = document.createElement("button");
           edit.type = "button";
           edit.textContent = "Edit";
+          edit.setAttribute("aria-label", "Edit entry for " + record.entry.username);
           edit.addEventListener("click", () => editRecord(record.recordId));
           const remove = document.createElement("button");
           remove.type = "button";
           remove.textContent = "Delete";
+          remove.setAttribute("aria-label", "Delete entry for " + record.entry.username);
           remove.addEventListener("click", () => {
             void deleteRecord(record.recordId);
           });
-          row.append(label, edit, remove);
+          actions.append(edit, remove);
+          row.append(details, actions);
           list.append(row);
         }
+        element(".record-count").textContent = openRecords.length + (openRecords.length === 1 ? " entry" : " entries");
         status(".records-status", "");
         show(".empty-records", openRecords.length === 0);
       }
@@ -3204,7 +3223,7 @@
           downloadSnapshot(await response.json(), "veil-encrypted-export.json");
           status(".transfer-status", "Encrypted export downloaded. Keep an unlock secret with it.");
         } catch (error) {
-          status(".transfer-status", error instanceof Error ? error.message : "Could not export vault.");
+          status(".transfer-status", error instanceof Error ? error.message : "Could not export vault.", true);
         }
       }
       async function openRestore() {
@@ -3217,7 +3236,7 @@
             height: 590
           });
         } catch (error) {
-          status(".transfer-status", error instanceof Error ? error.message : "Could not open restore tab.");
+          status(".transfer-status", error instanceof Error ? error.message : "Could not open restore tab.", true);
         }
       }
       async function activateVault(key) {
@@ -3229,7 +3248,7 @@
         try {
           await loadRecords();
         } catch (error) {
-          status(".records-status", error instanceof Error ? error.message : "Could not load records.");
+          status(".records-status", error instanceof Error ? error.message : "Could not load records.", true);
         }
       }
       async function createVault(event) {
@@ -3255,7 +3274,7 @@
           created = null;
           status(".vault-status", "Save the recovery code now. It will not be shown again.");
         } catch (error) {
-          status(".vault-status", error instanceof Error ? error.message : "Could not create vault.");
+          status(".vault-status", error instanceof Error ? error.message : "Could not create vault.", true);
         } finally {
           created?.key.fill(0);
           input.value = "";
@@ -3276,7 +3295,7 @@
           key = null;
           status(".vault-status", "");
         } catch {
-          status(".vault-status", "Wrong vault passphrase or damaged vault header.");
+          status(".vault-status", "Wrong vault passphrase or damaged vault header.", true);
         } finally {
           key?.fill(0);
           input.value = "";
@@ -3288,6 +3307,7 @@
         if (!vaultSettings || !bearerToken) return;
         const input = element(".recovery-code");
         const code = input.value.trim();
+        status(".recover-status", "");
         let key = null;
         try {
           key = unlockWithRecoveryV2(vaultSettings, code);
@@ -3297,7 +3317,7 @@
           status(".vault-status", "Vault unlocked with recovery code.");
         } catch {
           recoveryUnlockCode = null;
-          status(".vault-status", "Invalid recovery code or damaged vault header.");
+          status(".recover-status", "Invalid recovery code or damaged vault header.", true);
         } finally {
           key?.fill(0);
           input.value = "";
@@ -3310,7 +3330,7 @@
         const first = element("#new-passphrase");
         const second = element("#confirm-passphrase");
         if (first.value !== second.value) {
-          status(".vault-status", "Passphrases do not match.");
+          status(".vault-status", "Passphrases do not match.", true);
           return;
         }
         try {
@@ -3325,7 +3345,7 @@
           recoveryUnlockCode = null;
           status(".vault-status", "Vault passphrase replaced.");
         } catch (error) {
-          status(".vault-status", error instanceof Error ? error.message : "Could not replace passphrase.");
+          status(".vault-status", error instanceof Error ? error.message : "Could not replace passphrase.", true);
         } finally {
           first.value = "";
           second.value = "";
@@ -3422,7 +3442,7 @@
               try {
                 await loadRecords();
               } catch (error) {
-                status(".records-status", error instanceof Error ? error.message : "Could not load records.");
+                status(".records-status", error instanceof Error ? error.message : "Could not load records.", true);
               }
             }
           } else if (saved.key) {
@@ -3454,11 +3474,11 @@
         const password = String(fields.get("password") ?? "");
         const confirmation = String(fields.get("confirm") ?? "");
         if (password !== confirmation) {
-          status(".register-status", "Account passwords do not match.");
+          status(".register-status", "Account passwords do not match.", true);
           return;
         }
         if (new TextEncoder().encode(password).length > 72) {
-          status(".register-status", "Account password must be at most 72 UTF-8 bytes.");
+          status(".register-status", "Account password must be at most 72 UTF-8 bytes.", true);
           return;
         }
         button.disabled = true;
@@ -3478,7 +3498,7 @@
           authError("");
           status(".login-status", "Account created. Sign in.");
         } catch (error) {
-          status(".register-status", error instanceof Error ? error.message : "Could not create account.");
+          status(".register-status", error instanceof Error ? error.message : "Could not create account.", true);
         } finally {
           element("#register-password").value = "";
           element("#register-confirm").value = "";
@@ -3495,6 +3515,7 @@
         element(".entry-password").value = record.entry.password;
         element(".entry-notes").value = record.entry.notes;
         element(".editor-heading").textContent = "Edit entry";
+        element(".entry-url").focus();
       }
       async function saveRecord(event) {
         event.preventDefault();
@@ -3508,7 +3529,7 @@
         try {
           entryOrigin(entry.url);
         } catch {
-          status(".entry-status", "Enter a valid HTTP or HTTPS URL.");
+          status(".entry-status", "Enter a valid HTTP or HTTPS URL.", true);
           return;
         }
         const updating = editingId !== null;
@@ -3541,7 +3562,7 @@
             }
           );
         } catch (error) {
-          status(".entry-status", error instanceof Error ? error.message : "Could not save entry.");
+          status(".entry-status", error instanceof Error ? error.message : "Could not save entry.", true);
         }
       }
       async function deleteRecord(id) {
@@ -3558,7 +3579,7 @@
             status(".entry-status", "Deleted.");
           });
         } catch (error) {
-          status(".entry-status", error instanceof Error ? error.message : "Could not delete entry.");
+          status(".entry-status", error instanceof Error ? error.message : "Could not delete entry.", true);
         }
       }
       async function demoTabId() {
@@ -3600,7 +3621,7 @@
           element(".editor-heading").textContent = existing ? "Review update" : "Review new entry";
           status(".entry-status", "");
         } catch (error) {
-          status(".demo-status", error instanceof Error ? error.message : "Could not read demo form.");
+          status(".demo-status", error instanceof Error ? error.message : "Could not read demo form.", true);
         }
       }
       async function fillSelectedDemo() {
@@ -3611,7 +3632,7 @@
           const tabId = await demoTabId();
           if (!vaultKey) return;
           if (!record || tabId === null || !entryMatchesOrigin(record.entry.url, DEMO_URL)) {
-            status(".demo-status", "No exact-origin entry is available.");
+            status(".demo-status", "No exact-origin entry is available.", true);
             return;
           }
           const [result] = await chrome.scripting.executeScript({
@@ -3619,9 +3640,9 @@
             func: fillDemoForm,
             args: [record.entry.username, record.entry.password]
           });
-          status(".demo-status", result?.result === true ? "Filled." : "Could not fill demo form.");
+          status(".demo-status", result?.result === true ? "Filled." : "Could not fill demo form.", result?.result !== true);
         } catch {
-          status(".demo-status", "Could not access the demo form.");
+          status(".demo-status", "Could not access the demo form.", true);
         }
       }
       document.addEventListener("DOMContentLoaded", () => {
@@ -3670,7 +3691,7 @@
         });
         element(".clear-editor").addEventListener("click", clearEditor);
         element(".refresh-records").addEventListener("click", () => {
-          void loadRecords().catch((error) => status(".records-status", error instanceof Error ? error.message : "Could not load records."));
+          void loadRecords().catch((error) => status(".records-status", error instanceof Error ? error.message : "Could not load records.", true));
         });
         element(".refresh-demo").addEventListener("click", () => {
           void refreshDemoContext();

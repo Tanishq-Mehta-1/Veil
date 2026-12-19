@@ -3,8 +3,12 @@
     "name": "Veil",
     "version": "0.1",
     "description": "Experimental vault demo for synthetic credentials only",
+    "icons": {
+        "128": "Veil_logo.png"
+    },
     "action": {
-        "default_popup": "popup.html"
+        "default_popup": "popup.html",
+        "default_icon": "Veil_logo.png"
     },
     "background": {
         "service_worker": "session-worker.bundle.js"

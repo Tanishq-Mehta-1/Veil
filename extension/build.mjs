@@ -24,7 +24,7 @@ await build({
     define: { __VEIL_API_ORIGIN__: JSON.stringify(origin) },
 });
 if (hosted) {
-    for (const file of ['popup.html', 'popup.css', 'restore.html', 'restore.css']) {
+    for (const file of ['popup.html', 'popup.css', 'restore.html', 'restore.css', 'Veil_logo.png']) {
         await copyFile(file, resolve(outdir, file));
     }
     const manifest = JSON.parse(await readFile('manifest.json', 'utf8'));

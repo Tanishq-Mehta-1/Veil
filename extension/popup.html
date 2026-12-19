@@ -9,7 +9,7 @@
 <body>
     <div class="app-shell">
         <header class="app-header">
-            <span class="brand-mark" aria-hidden="true">V</span>
+            <img class="brand-mark" src="./Veil_logo.png" alt="">
             <span class="brand-name">Veil</span>
             <span class="prototype-badge">Prototype</span>
             <button class="text-button sign-out" type="button" hidden>Sign out</button>
@@ -17,9 +17,10 @@
         <main>
             <section class="auth-view" aria-label="Account access">
                 <form class="login panel">
+                    <p class="eyebrow">Account access</p>
                     <h1>Sign in</h1>
                     <label for="login-identifier">Email or username</label>
-                    <input id="login-identifier" name="identifier" type="text" autocomplete="username" placeholder="name@example.invalid" required>
+                    <input id="login-identifier" name="identifier" type="text" autocomplete="username" placeholder="you@example.com or username" required>
                     <label for="login-password">Account password</label>
                     <input id="login-password" name="password" type="password" autocomplete="current-password" required>
                     <button class="button button-primary" type="submit">Sign in</button>
@@ -27,11 +28,13 @@
                     <p class="switch-view"><button class="text-button show-register" type="button">Create account</button></p>
                 </form>
                 <form class="register panel" hidden>
+                    <p class="eyebrow">Account access</p>
                     <h1>Create account</h1>
+                    <p class="panel-intro">Synthetic details only.</p>
                     <label for="register-username">Username</label>
-                    <input id="register-username" name="username" type="text" autocomplete="username" minlength="3" maxlength="50" pattern="[A-Za-z0-9_]+" title="Letters, numbers, and underscores only" required>
+                    <input id="register-username" name="username" type="text" autocomplete="username" placeholder="Choose a username" minlength="3" maxlength="50" pattern="[A-Za-z0-9_]+" title="Letters, numbers, and underscores only" required>
                     <label for="register-email">Email</label>
-                    <input id="register-email" name="email" type="email" autocomplete="email" maxlength="255" placeholder="name@example.invalid" required>
+                    <input id="register-email" name="email" type="email" autocomplete="email" maxlength="255" placeholder="you@example.com" required>
                     <label for="register-password">Account password</label>
                     <input id="register-password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required>
                     <label for="register-confirm">Confirm account password</label>
@@ -46,40 +49,25 @@
                 <div class="vault-loading panel" hidden>
                     <h1>Loading…</h1>
                 </div>
-                <details class="transfer-panel panel" hidden>
-                    <summary><span>Backup and restore</span><span class="disclosure-icon" aria-hidden="true"></span></summary>
-                    <div class="transfer-content">
-                        <p>Download an encrypted backup. Keep your vault passphrase or recovery code with it.</p>
-                        <button class="button button-quiet export-vault" type="button">Download backup</button>
-                        <div class="transfer-divider" aria-hidden="true"></div>
-                        <p>Restore opens a small window so file selection stays open.</p>
-                        <button class="button button-primary open-restore" type="button">Restore backup</button>
-                        <p class="transfer-status status-message" role="status" aria-live="polite"></p>
-                    </div>
-                </details>
                 <div class="vault-gate">
                     <form class="create-vault panel" hidden>
+                        <p class="eyebrow">Vault setup</p>
                         <h1>Create vault</h1>
                         <label for="create-passphrase">Vault passphrase</label>
                         <input id="create-passphrase" class="create-passphrase" type="password" autocomplete="new-password" required>
                         <button class="button button-primary" type="submit">Create vault</button>
                     </form>
                     <form class="unlock-vault panel" hidden>
+                        <p class="eyebrow">Vault access</p>
                         <h1>Unlock vault</h1>
                         <label for="unlock-passphrase">Vault passphrase</label>
                         <input id="unlock-passphrase" class="unlock-passphrase" type="password" autocomplete="current-password" required>
                         <button class="button button-primary" type="submit">Unlock vault</button>
                     </form>
-                    <form class="recover-vault panel" hidden>
-                        <h2>Use recovery code</h2>
-                        <label for="recovery-code">Recovery code</label>
-                        <input id="recovery-code" class="recovery-code" type="text" autocomplete="off" required>
-                        <button class="button button-quiet" type="submit">Unlock with recovery code</button>
-                    </form>
                 </div>
                 <div class="recovery-display panel" hidden>
                     <h2>Save your recovery code</h2>
-                    <p>Shown once. Save it somewhere safe; it stays valid for this vault.</p>
+                    <p>Shown once. Save this code.</p>
                     <code class="recovery-output"></code>
                     <button class="button button-primary dismiss-recovery" type="button">I saved it</button>
                 </div>
@@ -88,8 +76,19 @@
                         <h1 id="entries-heading">Entries</h1>
                         <button class="button button-quiet lock-vault" type="button">Lock</button>
                     </div>
-                    <details class="reset-passphrase panel" hidden>
-                        <summary>Set a new vault passphrase</summary>
+                    <section class="panel entries-panel" aria-label="Saved entries">
+                        <div class="section-heading">
+                            <span class="record-count" aria-live="polite"></span>
+                            <button class="button button-quiet refresh-records" type="button">Refresh</button>
+                        </div>
+                        <p class="records-status status-message" role="status" aria-live="polite"></p>
+                        <p class="empty-records" hidden>No entries yet.</p>
+                        <ul class="record-list"></ul>
+                    </section>
+                </section>
+                <div class="vault-actions">
+                    <details class="reset-passphrase compact-disclosure" hidden>
+                        <summary><span>Set a new vault passphrase</span><span class="disclosure-icon" aria-hidden="true"></span></summary>
                         <form class="reset-passphrase-form">
                             <label for="new-passphrase">New vault passphrase</label>
                             <input id="new-passphrase" type="password" autocomplete="new-password" required>
@@ -98,20 +97,12 @@
                             <button class="button button-primary" type="submit">Replace passphrase</button>
                         </form>
                     </details>
-                    <section class="panel entries-panel" aria-label="Saved entries">
-                        <div class="section-heading">
-                            <button class="button button-quiet refresh-records" type="button">Refresh</button>
-                        </div>
-                        <p class="records-status status-message" role="status" aria-live="polite"></p>
-                        <p class="empty-records" hidden>No entries yet.</p>
-                        <ul class="record-list"></ul>
-                    </section>
-                    <details class="panel editor-panel">
+                    <details class="editor-panel compact-disclosure" hidden>
                         <summary><span>Add or edit entry</span><span class="disclosure-icon" aria-hidden="true"></span></summary>
                         <form class="entry-form">
                             <h2 class="editor-heading">New entry</h2>
                             <label for="entry-url">Site URL</label>
-                            <input id="entry-url" class="entry-url" type="url" placeholder="https://example.test" required>
+                            <input id="entry-url" class="entry-url" type="url" placeholder="https://example.com" required>
                             <label for="entry-username">Username</label>
                             <input id="entry-username" class="entry-username" type="text" autocomplete="off" required>
                             <label for="entry-password">Password</label>
@@ -125,7 +116,7 @@
                         </form>
                     </details>
                     <p class="entry-status status-message" role="status" aria-live="polite"></p>
-                    <details class="panel demo-panel">
+                    <details class="demo-panel compact-disclosure" hidden>
                         <summary><span>Local demo tools</span><span class="disclosure-icon" aria-hidden="true"></span></summary>
                         <a class="demo-link" href="http://localhost:8080/demo-login.html" target="_blank" rel="noopener">Open demo page</a>
                         <button class="button button-quiet refresh-demo" type="button">Find demo form</button>
@@ -137,7 +128,26 @@
                             <button class="button button-quiet capture-demo" type="button">Read into editor</button>
                         </div>
                     </details>
-                </section>
+                    <details class="recover-panel compact-disclosure" hidden>
+                        <summary><span>Use recovery code</span><span class="disclosure-icon" aria-hidden="true"></span></summary>
+                        <form class="recover-vault">
+                            <label for="recovery-code">Recovery code</label>
+                            <input id="recovery-code" class="recovery-code" type="text" autocomplete="off" required>
+                            <button class="button button-quiet" type="submit">Unlock with recovery code</button>
+                            <p class="recover-status status-message" role="status" aria-live="polite"></p>
+                        </form>
+                    </details>
+                    <details class="transfer-panel compact-disclosure" hidden>
+                        <summary><span>Backup and restore</span><span class="disclosure-icon" aria-hidden="true"></span></summary>
+                        <div class="transfer-content">
+                            <p>Keep your passphrase or recovery code with the backup.</p>
+                            <button class="button button-quiet export-vault" type="button">Download backup</button>
+                            <div class="transfer-divider" aria-hidden="true"></div>
+                            <button class="button button-primary open-restore" type="button">Restore backup</button>
+                            <p class="transfer-status status-message" role="status" aria-live="polite"></p>
+                        </div>
+                    </details>
+                </div>
             </section>
         </main>
         <footer>Prototype · Synthetic data only</footer>

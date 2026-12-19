@@ -63,8 +63,10 @@ function element<T extends HTMLElement>(selector: string): T {
     return found;
 }
 
-function status(selector: string, message: string): void {
-    element<HTMLElement>(selector).textContent = message;
+function status(selector: string, message: string, isError = false): void {
+    const target = element<HTMLElement>(selector);
+    target.textContent = message;
+    target.classList.toggle("is-error", Boolean(message) && isError);
 }
 
 function authError(message: string): void {
@@ -174,10 +176,11 @@ function renderVaultState(): void {
     show(".vault-gate", signedIn && settingsLoaded && !unlocked);
     show(".create-vault", signedIn && settingsLoaded && !vaultSettings);
     show(".unlock-vault", signedIn && settingsLoaded && Boolean(vaultSettings) && !unlocked);
-    show(".recover-vault", signedIn && settingsLoaded && Boolean(vaultSettings) && !unlocked);
+    show(".recover-panel", signedIn && settingsLoaded && Boolean(vaultSettings) && !unlocked);
     show(".recovery-display", Boolean(pendingRecoveryCode));
     show(".reset-passphrase", unlocked && Boolean(recoveryUnlockCode));
     show(".unlocked-vault", unlocked);
+    show(".editor-panel", unlocked);
     show(".demo-panel", unlocked && LOCAL_DEMO);
 }
 
@@ -240,19 +243,35 @@ function renderRecords(): void {
     list.replaceChildren();
     for (const record of openRecords) {
         const row = document.createElement("li");
-        const label = document.createElement("span");
-        label.textContent = record.entry.username + " — " + record.entry.url + " ";
+        row.className = "record-item";
+        const details = document.createElement("div");
+        details.className = "record-details";
+        const title = document.createElement("strong");
+        title.className = "record-title";
+        title.textContent = record.entry.username;
+        title.title = record.entry.username;
+        const url = document.createElement("span");
+        url.className = "record-url";
+        url.textContent = record.entry.url;
+        url.title = record.entry.url;
+        details.append(title, url);
+        const actions = document.createElement("div");
+        actions.className = "record-actions";
         const edit = document.createElement("button");
         edit.type = "button";
         edit.textContent = "Edit";
+        edit.setAttribute("aria-label", "Edit entry for " + record.entry.username);
         edit.addEventListener("click", () => editRecord(record.recordId));
         const remove = document.createElement("button");
         remove.type = "button";
         remove.textContent = "Delete";
+        remove.setAttribute("aria-label", "Delete entry for " + record.entry.username);
         remove.addEventListener("click", () => { void deleteRecord(record.recordId); });
-        row.append(label, edit, remove);
+        actions.append(edit, remove);
+        row.append(details, actions);
         list.append(row);
     }
+    element<HTMLElement>(".record-count").textContent = openRecords.length + (openRecords.length === 1 ? " entry" : " entries");
     status(".records-status", "");
     show(".empty-records", openRecords.length === 0);
 }
@@ -332,7 +351,7 @@ async function exportVault(): Promise<void> {
         downloadSnapshot(await response.json(), "veil-encrypted-export.json");
         status(".transfer-status", "Encrypted export downloaded. Keep an unlock secret with it.");
     } catch (error) {
-        status(".transfer-status", error instanceof Error ? error.message : "Could not export vault.");
+        status(".transfer-status", error instanceof Error ? error.message : "Could not export vault.", true);
     }
 }
 
@@ -343,7 +362,7 @@ async function openRestore(): Promise<void> {
             url: chrome.runtime.getURL("restore.html"), type: "popup", width: 480, height: 590,
         });
     } catch (error) {
-        status(".transfer-status", error instanceof Error ? error.message : "Could not open restore tab.");
+        status(".transfer-status", error instanceof Error ? error.message : "Could not open restore tab.", true);
     }
 }
 
@@ -354,7 +373,7 @@ async function activateVault(key: Uint8Array): Promise<void> {
     renderVaultState();
     scheduleIdleTimer();
     try { await loadRecords(); }
-    catch (error) { status(".records-status", error instanceof Error ? error.message : "Could not load records."); }
+    catch (error) { status(".records-status", error instanceof Error ? error.message : "Could not load records.", true); }
 }
 
 async function createVault(event: SubmitEvent): Promise<void> {
@@ -377,7 +396,7 @@ async function createVault(event: SubmitEvent): Promise<void> {
         created = null;
         status(".vault-status", "Save the recovery code now. It will not be shown again.");
     } catch (error) {
-        status(".vault-status", error instanceof Error ? error.message : "Could not create vault.");
+        status(".vault-status", error instanceof Error ? error.message : "Could not create vault.", true);
     } finally {
         created?.key.fill(0);
         input.value = "";
@@ -398,7 +417,7 @@ async function unlockVault(event: SubmitEvent): Promise<void> {
         await activateVault(key);
         key = null;
         status(".vault-status", "");
-    } catch { status(".vault-status", "Wrong vault passphrase or damaged vault header."); }
+    } catch { status(".vault-status", "Wrong vault passphrase or damaged vault header.", true); }
     finally { key?.fill(0); input.value = ""; button.disabled = false; }
 }
 
@@ -407,6 +426,7 @@ async function recoverVault(event: SubmitEvent): Promise<void> {
     if (!vaultSettings || !bearerToken) return;
     const input = element<HTMLInputElement>(".recovery-code");
     const code = input.value.trim();
+    status(".recover-status", "");
     let key: Uint8Array | null = null;
     try {
         key = unlockWithRecoveryV2(vaultSettings, code);
@@ -414,7 +434,7 @@ async function recoverVault(event: SubmitEvent): Promise<void> {
         await activateVault(key);
         key = null;
         status(".vault-status", "Vault unlocked with recovery code.");
-    } catch { recoveryUnlockCode = null; status(".vault-status", "Invalid recovery code or damaged vault header."); }
+    } catch { recoveryUnlockCode = null; status(".recover-status", "Invalid recovery code or damaged vault header.", true); }
     finally { key?.fill(0); input.value = ""; renderVaultState(); }
 }
 
@@ -423,7 +443,7 @@ async function resetPassphrase(event: SubmitEvent): Promise<void> {
     if (!vaultSettings || !recoveryUnlockCode) return;
     const first = element<HTMLInputElement>("#new-passphrase");
     const second = element<HTMLInputElement>("#confirm-passphrase");
-    if (first.value !== second.value) { status(".vault-status", "Passphrases do not match."); return; }
+    if (first.value !== second.value) { status(".vault-status", "Passphrases do not match.", true); return; }
     try {
         const replacement = await resetPassphraseV2(vaultSettings, recoveryUnlockCode, first.value);
         replacement.revision = vaultSettings.revision + 1;
@@ -434,7 +454,7 @@ async function resetPassphrase(event: SubmitEvent): Promise<void> {
         vaultSettings = replacement;
         recoveryUnlockCode = null;
         status(".vault-status", "Vault passphrase replaced.");
-    } catch (error) { status(".vault-status", error instanceof Error ? error.message : "Could not replace passphrase."); }
+    } catch (error) { status(".vault-status", error instanceof Error ? error.message : "Could not replace passphrase.", true); }
     finally { first.value = ""; second.value = ""; renderVaultState(); }
 }
 
@@ -526,7 +546,7 @@ async function restoreSession(): Promise<void> {
                 scheduleIdleTimer();
                 try { await loadRecords(); }
                 catch (error) {
-                    status(".records-status", error instanceof Error ? error.message : "Could not load records.");
+                    status(".records-status", error instanceof Error ? error.message : "Could not load records.", true);
                 }
             }
         } else if (saved.key) {
@@ -559,11 +579,11 @@ async function registerAccount(event: SubmitEvent): Promise<void> {
     const password = String(fields.get("password") ?? "");
     const confirmation = String(fields.get("confirm") ?? "");
     if (password !== confirmation) {
-        status(".register-status", "Account passwords do not match.");
+        status(".register-status", "Account passwords do not match.", true);
         return;
     }
     if (new TextEncoder().encode(password).length > 72) {
-        status(".register-status", "Account password must be at most 72 UTF-8 bytes.");
+        status(".register-status", "Account password must be at most 72 UTF-8 bytes.", true);
         return;
     }
     button.disabled = true;
@@ -584,7 +604,7 @@ async function registerAccount(event: SubmitEvent): Promise<void> {
         authError("");
         status(".login-status", "Account created. Sign in.");
     } catch (error) {
-        status(".register-status", error instanceof Error ? error.message : "Could not create account.");
+        status(".register-status", error instanceof Error ? error.message : "Could not create account.", true);
     } finally {
         element<HTMLInputElement>("#register-password").value = "";
         element<HTMLInputElement>("#register-confirm").value = "";
@@ -602,6 +622,7 @@ function editRecord(id: string): void {
     element<HTMLInputElement>(".entry-password").value = record.entry.password;
     element<HTMLTextAreaElement>(".entry-notes").value = record.entry.notes;
     element<HTMLElement>(".editor-heading").textContent = "Edit entry";
+    element<HTMLInputElement>(".entry-url").focus();
 }
 
 async function saveRecord(event: SubmitEvent): Promise<void> {
@@ -614,7 +635,7 @@ async function saveRecord(event: SubmitEvent): Promise<void> {
         notes: element<HTMLTextAreaElement>(".entry-notes").value,
     };
     try { entryOrigin(entry.url); }
-    catch { status(".entry-status", "Enter a valid HTTP or HTTPS URL."); return; }
+    catch { status(".entry-status", "Enter a valid HTTP or HTTPS URL.", true); return; }
     const updating = editingId !== null;
     const button = element<HTMLButtonElement>(".entry-form button[type=submit]");
     try {
@@ -644,7 +665,7 @@ async function saveRecord(event: SubmitEvent): Promise<void> {
             },
         );
     } catch (error) {
-        status(".entry-status", error instanceof Error ? error.message : "Could not save entry.");
+        status(".entry-status", error instanceof Error ? error.message : "Could not save entry.", true);
     }
 }
 
@@ -662,7 +683,7 @@ async function deleteRecord(id: string): Promise<void> {
             status(".entry-status", "Deleted.");
         });
     } catch (error) {
-        status(".entry-status", error instanceof Error ? error.message : "Could not delete entry.");
+        status(".entry-status", error instanceof Error ? error.message : "Could not delete entry.", true);
     }
 }
 
@@ -706,7 +727,7 @@ async function captureDemoForm(): Promise<void> {
         element<HTMLElement>(".editor-heading").textContent = existing ? "Review update" : "Review new entry";
         status(".entry-status", "");
     } catch (error) {
-        status(".demo-status", error instanceof Error ? error.message : "Could not read demo form.");
+        status(".demo-status", error instanceof Error ? error.message : "Could not read demo form.", true);
     }
 }
 
@@ -718,15 +739,15 @@ async function fillSelectedDemo(): Promise<void> {
         const tabId = await demoTabId();
         if (!vaultKey) return;
         if (!record || tabId === null || !entryMatchesOrigin(record.entry.url, DEMO_URL)) {
-            status(".demo-status", "No exact-origin entry is available.");
+            status(".demo-status", "No exact-origin entry is available.", true);
             return;
         }
         const [result] = await chrome.scripting.executeScript({
             target: { tabId }, func: fillDemoForm,
             args: [record.entry.username, record.entry.password],
         });
-        status(".demo-status", result?.result === true ? "Filled." : "Could not fill demo form.");
-    } catch { status(".demo-status", "Could not access the demo form."); }
+        status(".demo-status", result?.result === true ? "Filled." : "Could not fill demo form.", result?.result !== true);
+    } catch { status(".demo-status", "Could not access the demo form.", true); }
 }
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -749,7 +770,7 @@ document.addEventListener("DOMContentLoaded", () => {
     element<HTMLButtonElement>(".sign-out").addEventListener("click", () => { void signOut(); });
     element<HTMLButtonElement>(".clear-editor").addEventListener("click", clearEditor);
     element<HTMLButtonElement>(".refresh-records").addEventListener("click", () => {
-        void loadRecords().catch(error => status(".records-status", error instanceof Error ? error.message : "Could not load records."));
+        void loadRecords().catch(error => status(".records-status", error instanceof Error ? error.message : "Could not load records.", true));
     });
     element<HTMLButtonElement>(".refresh-demo").addEventListener("click", () => { void refreshDemoContext(); });
     element<HTMLButtonElement>(".capture-demo").addEventListener("click", () => { void captureDemoForm(); });

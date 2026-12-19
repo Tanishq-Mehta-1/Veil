@@ -8,13 +8,14 @@
 </head>
 <body>
     <main class="restore-page">
-        <header><span class="brand-mark" aria-hidden="true">V</span><span>Veil</span></header>
+        <header><img class="brand-mark" src="./Veil_logo.png" alt=""><span>Veil</span></header>
         <section class="panel">
+            <p class="eyebrow">Encrypted backup</p>
             <h1>Restore a vault</h1>
-            <p>Choose an encrypted backup. Restoring it replaces the vault in your signed-in account.</p>
+            <p>Restoring replaces this account's vault.</p>
             <label for="restore-file">Encrypted backup file</label>
             <input id="restore-file" type="file" accept=".json,application/json">
-            <p>If this account already has a vault, Veil downloads an encrypted prior copy before asking you to confirm the replacement.</p>
+            <p class="restore-note">Your current vault is backed up before replacement.</p>
             <button id="restore-button" type="button">Review and restore</button>
             <p id="restore-status" role="status" aria-live="polite"></p>
         </section>
