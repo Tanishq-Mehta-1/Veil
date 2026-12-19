@@ -11,28 +11,16 @@ services:
       - key: SPRING_PROFILES_ACTIVE
         value: staging
       - key: DB_HOST
-        fromDatabase:
-          name: veil-synthetic-staging-db
-          property: host
+        sync: false
       - key: DB_PORT
-        fromDatabase:
-          name: veil-synthetic-staging-db
-          property: port
+        sync: false
       - key: DB_NAME
-        fromDatabase:
-          name: veil-synthetic-staging-db
-          property: database
+        sync: false
       - key: DB_USER
-        fromDatabase:
-          name: veil-synthetic-staging-db
-          property: user
+        sync: false
       - key: DB_PASSWORD
-        fromDatabase:
-          name: veil-synthetic-staging-db
-          property: password
+        sync: false
+      - key: DB_SSL_MODE
+        sync: false
       - key: VEIL_EXTENSION_ORIGIN
         sync: false
-databases:
-  - name: veil-synthetic-staging-db
-    databaseName: veil_synthetic_staging
-    plan: free
